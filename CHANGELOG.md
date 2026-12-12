@@ -7,6 +7,13 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Clarified
+
+- Manifest `strict_loading` and `fail_closed` are required, reserved booleans
+  without behavioral effect: every load is atomic and rejects invalid enabled
+  policies. Disabled source files are not read or hash-checked; enabled test-only
+  policies require explicit permission for the entire manifest to load.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added

@@ -184,3 +184,12 @@ and providers for each supported ABI, capability rejection, storage boundaries,
 borrowed lifetimes, typed results and diagnostics. Language/binding parity and
 release performance review remain separate evidence. Internal byte-size or
 instruction improvements do not replace those checks.
+
+## Reserved manifest booleans
+
+`strict_loading` and `fail_closed` are required booleans reserved for compatibility;
+all four combinations have the same behavior. Loading is always atomic and an
+invalid enabled policy rejects the entire manifest. Disabled entries retain
+required metadata validation, but their source is neither read nor hash-checked.
+An enabled `test_only` entry rejects the entire load without explicit test-only
+permission; it is not silently skipped.
