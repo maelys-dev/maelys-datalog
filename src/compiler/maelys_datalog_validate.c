@@ -50,39 +50,56 @@ static void vars_in_arith_expr(const maelys_datalog_rule_t *rule, uint8_t root, 
 
 /* Error-path only. Reuse retained spellings; the parser refines the source
  * position from its original input without retaining another names/offset table. */
-static void unsafe_variable(validation_context_t *p, const maelys_datalog_rule_t *rule,
-                            uint32_t mask) {
-    if (!p->diag || !mask) return;
+static void unsafe_variable(validation_context_t *p,
+                            const maelys_datalog_rule_t *rule, uint32_t mask) {
+    if (!p->diag || !mask)
+        return;
     unsigned variable = MAELYS_DATALOG_MAX_RULE_VARIABLES;
-#define PICK(t) do { const maelys_datalog_internal_term_t *term = (t); \
-    if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES && term->kind == MAELYS_DATALOG_TERM_VAR && \
-        term->as.variable < MAELYS_DATALOG_MAX_RULE_VARIABLES && \
-        (mask & (UINT32_C(1) << term->as.variable))) variable = term->as.variable; } while (0)
-    for (size_t i=0;i<rule->head.arity;++i) PICK(&rule->head.terms[i]);
-    for (size_t i=0;i<rule->body_count;++i) {
+#define PICK(t)                                                                \
+    do {                                                                       \
+        const maelys_datalog_internal_term_t *term = (t);                      \
+        if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES &&                   \
+            term->kind == MAELYS_DATALOG_TERM_VAR &&                           \
+            term->as.variable < MAELYS_DATALOG_MAX_RULE_VARIABLES &&           \
+            (mask & (UINT32_C(1) << term->as.variable)))                       \
+            variable = term->as.variable;                                      \
+    } while (0)
+    for (size_t i = 0; i < rule->head.arity; ++i)
+        PICK(&rule->head.terms[i]);
+    for (size_t i = 0; i < rule->body_count; ++i) {
         const maelys_datalog_literal_t *l = &rule->body[i];
-        if (maelys_datalog_literal_is_aggregate(l->kind)) PICK(&l->lhs);
-        if (l->kind == MAELYS_DATALOG_LITERAL_ATOM || l->kind == MAELYS_DATALOG_LITERAL_NEGATED_ATOM ||
+        if (maelys_datalog_literal_is_aggregate(l->kind))
+            PICK(&l->lhs);
+        if (l->kind == MAELYS_DATALOG_LITERAL_ATOM ||
+            l->kind == MAELYS_DATALOG_LITERAL_NEGATED_ATOM ||
             maelys_datalog_literal_is_aggregate(l->kind))
-            for (size_t j=0;j<l->atom.arity;++j) PICK(&l->atom.terms[j]);
-        if (l->kind == MAELYS_DATALOG_LITERAL_COMPARISON || maelys_datalog_literal_is_aggregate(l->kind)) {
-            PICK(&l->lhs); PICK(&l->rhs);
+            for (size_t j = 0; j < l->atom.arity; ++j)
+                PICK(&l->atom.terms[j]);
+        if (l->kind == MAELYS_DATALOG_LITERAL_COMPARISON ||
+            maelys_datalog_literal_is_aggregate(l->kind)) {
+            PICK(&l->lhs);
+            PICK(&l->rhs);
         }
-        if (l->kind == MAELYS_DATALOG_LITERAL_FILTER) PICK(&l->filter_value);
+        if (l->kind == MAELYS_DATALOG_LITERAL_FILTER)
+            PICK(&l->filter_value);
     }
-    for (size_t i=0;i<rule->expr_node_count;++i)
-        if (rule->expr_nodes[i].kind == MAELYS_DATALOG_ARITH_EXPR_VAR) PICK(&rule->expr_nodes[i].term);
+    for (size_t i = 0; i < rule->expr_node_count; ++i)
+        if (rule->expr_nodes[i].kind == MAELYS_DATALOG_ARITH_EXPR_VAR)
+            PICK(&rule->expr_nodes[i].term);
 #undef PICK
-    if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES) return;
-    const maelys_datalog_program_t program = {.ruleset=p->ruleset};
+    if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES)
+        return;
+    const maelys_datalog_program_t program = {.ruleset = p->ruleset};
     const char *name = NULL;
-    if (maelys_datalog_program_rule_variable_name(&program, rule->rule_id-1u, variable, &name)) {
-        snprintf(p->diag->token,sizeof(p->diag->token),"?%u",variable);
-    } else snprintf(p->diag->token,sizeof(p->diag->token),"%s",name);
-    /* This private field is not exported as a term section for safety errors. */
+    if (maelys_datalog_program_rule_variable_name(&program, rule->rule_id - 1u,
+                                                  variable, &name)) {
+        snprintf(p->diag->token, sizeof(p->diag->token), "?%u", variable);
+    } else
+        snprintf(p->diag->token, sizeof(p->diag->token), "%s", name);
+    /* This private field is not exported as a term section for safety errors.
+     */
     p->diag->term_index = (uint8_t)variable;
 }
-
 static maelys_result_t validate_rule_impl(validation_context_t *p,
                                           const maelys_datalog_rule_t *rule) {
     maelys_datalog_internal_ruleset_t *r = p->ruleset;
@@ -326,6 +343,17 @@ cycle_location_found:;
         for(size_t r=0;r<ruleset->rule_count;++r) {
             size_t pid=ruleset->rules[r].head.predicate_id;
             if(ruleset->strata[pid]!=max)continue;
+            int carries_maximum = 0;
+            const maelys_datalog_rule_t *rule = &ruleset->rules[r];
+            for (size_t j = 0; j < rule->body_count; ++j) {
+                const maelys_datalog_literal_t *literal = &rule->body[j];
+                int strict = literal->kind == MAELYS_DATALOG_LITERAL_NEGATED_ATOM ||
+                             maelys_datalog_literal_is_aggregate(literal->kind);
+                if (literal->kind != MAELYS_DATALOG_LITERAL_ATOM && !strict) continue;
+                if (ruleset->strata[literal->atom.predicate_id] + (unsigned)strict == max)
+                    carries_maximum = 1;
+            }
+            if (!carries_maximum) continue;
             if(p->diag){p->diag->line=ruleset->rule_sources[r].line;p->diag->column=ruleset->rule_sources[r].column;}
             const maelys_datalog_predicate_entry_t *pred=maelys_datalog_predicate_registry_get(&ruleset->registry,pid);
             if(pred)maelys_datalog_internal_diagnostic_set_predicate(p->diag,pred->name,pred->arity);

@@ -143,30 +143,42 @@ static int token_is_contextual_or(const maelys_datalog_token_t *tok) {
 /* Refine only failed validation: reuse the parser's bounded name/slot machinery
  * and a borrowed source view, including names omitted by the display pool. No
  * source positions or second name table are retained in a compiled program. */
-void maelys_datalog_refine_unsafe_location(const char *src, size_t len,
-                                         maelys_datalog_internal_diagnostic_t *diag) {
+void maelys_datalog_refine_unsafe_location(
+    const char *src, size_t len, maelys_datalog_internal_diagnostic_t *diag) {
     if (!diag || diag->code != MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE ||
-        !diag->token[0] || !diag->line) return;
-    parser_t p; memset(&p,0,sizeof(p));
-    if (maelys_datalog_lexer_init(&p.lexer,src,len) || next(&p)) return;
-    while(p.tok.kind!=MAELYS_DATALOG_TOKEN_EOF &&
-          (p.tok.line<diag->line || (p.tok.line==diag->line && p.tok.column<diag->column)))
-        if(next(&p))return;
+        !diag->token[0] || !diag->line)
+        return;
+    parser_t p;
+    memset(&p, 0, sizeof(p));
+    if (maelys_datalog_lexer_init(&p.lexer, src, len) || next(&p))
+        return;
+    while (p.tok.kind != MAELYS_DATALOG_TOKEN_EOF &&
+           (p.tok.line < diag->line ||
+            (p.tok.line == diag->line && p.tok.column < diag->column)))
+        if (next(&p))
+            return;
     reserve_letter_variables(&p);
-    while(p.tok.kind!=MAELYS_DATALOG_TOKEN_EOF && p.tok.kind!=MAELYS_DATALOG_TOKEN_DOT){
-        unsigned variable=UINT32_MAX;
-        if(p.tok.kind==MAELYS_DATALOG_TOKEN_VARIABLE && named_variable(&p,&variable))return;
-        if(variable==diag->term_index){
-            diag->line=p.tok.line;diag->column=p.tok.column;
-            snprintf(diag->token,sizeof(diag->token),"%.*s",(int)sizeof(diag->token)-1,p.tok.text);
-            char message[sizeof(diag->message)];memcpy(message,diag->message,sizeof(message));
-            snprintf(diag->message,sizeof(diag->message),"%.150s (variable %.80s)",message,diag->token);
+    while (p.tok.kind != MAELYS_DATALOG_TOKEN_EOF &&
+           p.tok.kind != MAELYS_DATALOG_TOKEN_DOT) {
+        unsigned variable = UINT32_MAX;
+        if (p.tok.kind == MAELYS_DATALOG_TOKEN_VARIABLE &&
+            named_variable(&p, &variable))
+            return;
+        if (variable == diag->term_index) {
+            diag->line = p.tok.line;
+            diag->column = p.tok.column;
+            snprintf(diag->token, sizeof(diag->token), "%.*s",
+                     (int)sizeof(diag->token) - 1, p.tok.text);
+            char message[sizeof(diag->message)];
+            memcpy(message, diag->message, sizeof(message));
+            snprintf(diag->message, sizeof(diag->message),
+                     "%.150s (variable %.80s)", message, diag->token);
             return;
         }
-        if(next(&p))return;
+        if (next(&p))
+            return;
     }
 }
-
 static maelys_result_t allocate_anonymous_variable(parser_t *p, maelys_datalog_internal_term_t *term) {
     unsigned id = MAELYS_DATALOG_NAMED_VARIABLE_COUNT + p->anonymous_var_count;
     if (id >= MAELYS_DATALOG_MAX_RULE_VARIABLES) {
