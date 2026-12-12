@@ -141,7 +141,11 @@ class FacadeTest(unittest.TestCase):
             self.fail("overflow detection consumed beyond the fifth item")
 
         constants_only = SimpleNamespace(MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE=-12,
-                                         MAELYS_DATALOG_PUBLIC_MAX_TERMS=4)
+                                         MAELYS_DATALOG_PUBLIC_MAX_TERMS=4,
+                                         MAELYS_DATALOG_DIAGNOSTIC_SOLVE=2,
+                                         MAELYS_DATALOG_DIAG_OPERATION_REJECTED=256,
+                                         MAELYS_DATALOG_DIAGNOSTIC_CAPACITY=4,
+                                         MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS=8)
         with patch.object(binding, "lib", constants_only):
             with self.assertRaisesRegex(MaelysDatalogError, "before deduplication"):
                 bounded.add_facts(too_many())

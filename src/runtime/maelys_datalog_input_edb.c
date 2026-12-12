@@ -67,6 +67,29 @@ static maelys_datalog_status_t input_error(
     return status;
 }
 
+static void input_capacity(maelys_datalog_diagnostic_t *diag, size_t observed,
+                           size_t limit, maelys_datalog_limit_t kind) {
+    if (!diag) return;
+    diag->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY;
+    diag->observed_count = observed;
+    diag->limit = limit;
+    diag->limit_kind = kind;
+}
+
+/* Called only after measure_text rejects a string. Repeat its bounded length
+ * check on the error path; successful preflight does no additional work. */
+static void input_text_capacity(maelys_datalog_diagnostic_t *diag,
+                                const maelys_datalog_input_edb_t *edb,
+                                const char *text, size_t remaining) {
+    size_t size = strnlen(text, MAELYS_DATALOG_MAX_STRING_BYTES + 1u);
+    if (size > MAELYS_DATALOG_MAX_STRING_BYTES)
+        input_capacity(diag, size, MAELYS_DATALOG_MAX_STRING_BYTES,
+                       MAELYS_DATALOG_LIMIT_MAX_STRING_BYTES);
+    else
+        input_capacity(diag, edb->text_capacity - remaining + size + 1u,
+                       edb->text_capacity, MAELYS_DATALOG_LIMIT_INPUT_EDB_TEXT_BYTES);
+}
+
 /* Header size is rounded for the public fact array. The arena is never grown;
  * moving it would invalidate every copied string pointer. */
 static size_t facts_offset(void) {
@@ -297,10 +320,14 @@ maelys_datalog_status_t maelys_datalog_input_edb_add_facts(
     if (!edb || (!facts && count))
         return input_error(diag, MAELYS_DATALOG_STATUS_INVALID_ARGUMENT,
                            "An input EDB and a non-NULL batch for nonzero fact_count are required.");
-    if (count > edb->capacity - edb->count)
-        return input_error(diag, MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE,
+    if (count > edb->capacity - edb->count) {
+        input_error(diag, MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE,
                            "Appending %zu entries to %zu exceeds input EDB capacity %zu (before deduplication).",
                            count, edb->count, edb->capacity);
+        input_capacity(diag, count > SIZE_MAX - edb->count ? SIZE_MAX : edb->count + count,
+                       edb->capacity, MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS);
+        return MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE;
+    }
     if (!count) return MAELYS_DATALOG_STATUS_OK;
     size_t remaining = edb->text_capacity - edb->text_used;
     size_t pending_count = 0u;
@@ -322,6 +349,8 @@ maelys_datalog_status_t maelys_datalog_input_edb_add_facts(
         rc = measure_text(edb, facts, i, SIZE_MAX, facts[i].predicate, &remaining, &pending_count, &cache, &reason);
         if (rc) {
             input_error(diag, rc, "Fact %zu: predicate rejected: %s.", i, reason);
+            if (rc == MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE)
+                input_text_capacity(diag, edb, facts[i].predicate, remaining);
             discard_pending(edb, facts, i * INPUT_STRINGS_PER_FACT, pending_count);
             return rc;
         }
@@ -340,6 +369,8 @@ maelys_datalog_status_t maelys_datalog_input_edb_add_facts(
             }
             if (rc) {
                 input_error(diag, rc, "Fact %zu, term %zu: %s.", i, j, reason);
+                if (rc == MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE)
+                    input_text_capacity(diag, edb, in->as.symbol, remaining);
                 discard_pending(edb, facts, i * INPUT_STRINGS_PER_FACT + j + 1u, pending_count);
                 return rc;
             }

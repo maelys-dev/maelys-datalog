@@ -184,3 +184,27 @@ and providers for each supported ABI, capability rejection, storage boundaries,
 borrowed lifetimes, typed results and diagnostics. Language/binding parity and
 release performance review remain separate evidence. Internal byte-size or
 instruction improvements do not replace those checks.
+## Input failure diagnostics and Python identities
+
+`INPUT_EDB_TEXT_BYTES` is a public build limit, separate from
+`STRING_POOL_BYTES`. The input EDB copies distinct predicate names and symbol
+strings, including their NUL terminators, into its own fixed arena. Its capacity
+can be explicitly smaller than the build limit. A text-capacity rejection reports
+the used-plus-pending distinct bytes and the rejected string, including NUL;
+`MAX_STRING_BYTES` instead bounds one string, excluding NUL. Both failures carry
+the existing CAPACITY section and the corresponding public limit identifier.
+Overlong strings report the bounded observation `MAX_STRING_BYTES + 1`, which is
+a lower bound when the actual string is longer. Rejected batches remain atomic.
+
+Python's pre-native raw batch bound reports CAPACITY with `MAX_EDB_FACTS` and the
+EDB's actual configured capacity, before deduplication. A live result still
+prevents `Session.solve` reuse with a binding `RuntimeError`.
+
+The loaded-set fingerprint includes policy identities, domain names, authority
+hashes and the query whitelist. A selected standard policy's authority hash is
+its source SHA-256; it excludes the whitelist and domain contents. Extended
+compilation can include module/domain semantics in authority. Execution identity
+includes the compiled program/domain/query surface, backend semantics, required
+capabilities, work limit and size profile. None is a hash of request inputs or
+result facts. Python property docstrings describe these distinctions; values
+are unchanged.

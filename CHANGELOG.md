@@ -7,6 +7,12 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Populate structured capacity details for input EDB string/text and raw batch
+  failures, including Python's bounded staging rejection. Clarify Python domain
+  re-registration conflicts and document result leases and fingerprint coverage.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
