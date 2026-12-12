@@ -223,6 +223,20 @@ def _check(status: int, step: str, diagnostic=None) -> None:
     )
 
 
+def _input_batch_capacity_error(observed: int, limit: int) -> MaelysDatalogError:
+    # Error-only helper: do not add local slots or setup to successful add_facts.
+    message = "Input batch exceeds the EDB fact limit (before deduplication)"
+    hint = "No facts from this batch were appended; reduce the batch and retry."
+    status = int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE)
+    return MaelysDatalogError(status, message, hint, diagnostic=Diagnostic(
+        source=int(lib.MAELYS_DATALOG_DIAGNOSTIC_SOLVE), status=status,
+        code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED), phase="input",
+        present=int(lib.MAELYS_DATALOG_DIAGNOSTIC_CAPACITY),
+        observed_count=observed, limit=limit,
+        limit_kind=int(lib.MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS),
+        message=message, hint=hint))
+
+
 def _name(value: str, label: str) -> bytes:
     if not isinstance(value, str) or not value:
         raise TypeError(f"{label} must be a nonempty str")
@@ -960,18 +974,7 @@ class Edb:
         staged: list[tuple[str, tuple[object, ...]]] = []
         for item in facts:
             if len(staged) >= self._fact_capacity:
-                message = "Input batch exceeds the EDB fact limit (before deduplication)"
-                hint = "No facts from this batch were appended; reduce the batch and retry."
-                raise MaelysDatalogError(
-                    int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE),
-                    message, hint, diagnostic=Diagnostic(
-                        source=int(lib.MAELYS_DATALOG_DIAGNOSTIC_SOLVE),
-                        status=int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE),
-                        code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED), phase="input",
-                        present=int(lib.MAELYS_DATALOG_DIAGNOSTIC_CAPACITY),
-                        observed_count=len(staged) + 1, limit=self._fact_capacity,
-                        limit_kind=int(lib.MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS),
-                        message=message, hint=hint))
+                raise _input_batch_capacity_error(len(staged) + 1, self._fact_capacity)
             if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
                 raise TypeError("each fact must be a (predicate, terms) pair")
             predicate, terms = item
