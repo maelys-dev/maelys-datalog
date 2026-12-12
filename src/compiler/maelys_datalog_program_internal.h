@@ -38,6 +38,8 @@ maelys_result_t maelys_datalog_validate_parsed_prefix(maelys_datalog_internal_ru
 maelys_result_t maelys_datalog_parse_only(maelys_datalog_internal_ruleset_t *, const char *, size_t,
                                          const char *, unsigned, maelys_datalog_parse_origin_t *,
                                          maelys_datalog_internal_diagnostic_t *);
+void maelys_datalog_refine_unsafe_location(const char *, size_t,
+    maelys_datalog_internal_diagnostic_t *);
 maelys_result_t maelys_datalog_compute_program_fingerprint(const maelys_datalog_internal_ruleset_t *, char[65]);
 maelys_result_t maelys_datalog_compile_frontend(const char *, const char *, const char *, size_t,
                                                 const maelys_datalog_frontend_t *,

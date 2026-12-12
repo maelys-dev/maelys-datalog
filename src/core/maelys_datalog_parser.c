@@ -140,6 +140,33 @@ static int token_is_contextual_or(const maelys_datalog_token_t *tok) {
            tok->len == 2u && memcmp(tok->text, "or", 2u) == 0;
 }
 
+/* Refine only failed validation: reuse the parser's bounded name/slot machinery
+ * and a borrowed source view, including names omitted by the display pool. No
+ * source positions or second name table are retained in a compiled program. */
+void maelys_datalog_refine_unsafe_location(const char *src, size_t len,
+                                         maelys_datalog_internal_diagnostic_t *diag) {
+    if (!diag || diag->code != MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE ||
+        !diag->token[0] || !diag->line) return;
+    parser_t p; memset(&p,0,sizeof(p));
+    if (maelys_datalog_lexer_init(&p.lexer,src,len) || next(&p)) return;
+    while(p.tok.kind!=MAELYS_DATALOG_TOKEN_EOF &&
+          (p.tok.line<diag->line || (p.tok.line==diag->line && p.tok.column<diag->column)))
+        if(next(&p))return;
+    reserve_letter_variables(&p);
+    while(p.tok.kind!=MAELYS_DATALOG_TOKEN_EOF && p.tok.kind!=MAELYS_DATALOG_TOKEN_DOT){
+        unsigned variable=UINT32_MAX;
+        if(p.tok.kind==MAELYS_DATALOG_TOKEN_VARIABLE && named_variable(&p,&variable))return;
+        if(variable==diag->term_index){
+            diag->line=p.tok.line;diag->column=p.tok.column;
+            snprintf(diag->token,sizeof(diag->token),"%.*s",(int)sizeof(diag->token)-1,p.tok.text);
+            char message[sizeof(diag->message)];memcpy(message,diag->message,sizeof(message));
+            snprintf(diag->message,sizeof(diag->message),"%.150s (variable %.80s)",message,diag->token);
+            return;
+        }
+        if(next(&p))return;
+    }
+}
+
 static maelys_result_t allocate_anonymous_variable(parser_t *p, maelys_datalog_internal_term_t *term) {
     unsigned id = MAELYS_DATALOG_NAMED_VARIABLE_COUNT + p->anonymous_var_count;
     if (id >= MAELYS_DATALOG_MAX_RULE_VARIABLES) {
@@ -777,7 +804,7 @@ static maelys_result_t parse_literal(parser_t *p,
         if (has_anonymous) {
             parser_diag(p,
                         MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_COMPARISON,
-                        "anonymous variable not allowed in not()",
+                        "anonymous variable is not allowed in not()",
                         "bind variables via positive atoms before using not()");
             return MAELYS_ERR_INVALID_FIELD;
         }
@@ -1203,7 +1230,9 @@ maelys_result_t maelys_datalog_parse_ruleset_ex_with_flags(
     maelys_result_t rc = maelys_datalog_parse_only(
         ruleset, src, len, file_path, flags, &origin, out_diag);
     if (rc != MAELYS_OK) return rc;
-    return maelys_datalog_validate_program(ruleset, file_path, &origin, out_diag);
+    rc = maelys_datalog_validate_program(ruleset, file_path, &origin, out_diag);
+    if (rc != MAELYS_OK) maelys_datalog_refine_unsafe_location(src,len,out_diag);
+    return rc;
 }
 
 /* Validation runs once after the whole source is parsed, but a clause-local
@@ -1213,12 +1242,13 @@ static maelys_result_t earliest_clause_error(maelys_datalog_internal_ruleset_t *
                                              const char *file_path,
                                              const maelys_datalog_parse_origin_t *origin,
                                              maelys_datalog_internal_diagnostic_t *out_diag,
-                                             maelys_result_t parse_rc) {
+                                             maelys_result_t parse_rc, const char *src, size_t len) {
     if (!origin || ruleset->rule_count == 0) return parse_rc;
     maelys_datalog_internal_diagnostic_t prefix;
     maelys_datalog_internal_diagnostic_clear(&prefix);
     maelys_result_t rc = maelys_datalog_validate_parsed_prefix(ruleset, file_path, origin, &prefix);
     if (rc == MAELYS_OK) return parse_rc;
+    maelys_datalog_refine_unsafe_location(src,len,&prefix);
     if (out_diag) *out_diag = prefix;
     return rc;
 }
@@ -1257,7 +1287,7 @@ maelys_result_t maelys_datalog_parse_only(
     while (p.tok.kind != MAELYS_DATALOG_TOKEN_EOF) {
         rc = parse_clause(&p);
         if (rc != MAELYS_OK)
-            return earliest_clause_error(ruleset, file_path, origin, out_diag, rc);
+            return earliest_clause_error(ruleset, file_path, origin, out_diag, rc, src, len);
     }
     if (origin) origin->eof = (maelys_datalog_source_location_t){p.tok.line, p.tok.column};
     return MAELYS_OK;

@@ -103,6 +103,7 @@ typedef enum {
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_HEAD,
     /* Historical code name: also covers arithmetic expressions and not().
      * The message identifies the rejected use of the anonymous variable. */
+    /* Also reports anonymous variables in not(); retained code identity. */
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_COMPARISON,
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_FACT,
     MAELYS_DATALOG_DIAG_PARSER_TOO_MANY_VARIABLES,

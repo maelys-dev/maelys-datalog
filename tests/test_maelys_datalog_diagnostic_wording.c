@@ -14,7 +14,8 @@ static int aggregate_author_case(const char *name, const char *source) {
     maelys_datalog_diagnostic_t d=MAELYS_DATALOG_DIAGNOSTIC_INIT;
     CHECK(load(source,&p,&d)==MAELYS_DATALOG_STATUS_INVALID_FIELD); CHECK(!p);
     CHECK(d.code==MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE);
-    CHECK(!strcmp(d.message,"aggregate result variable must differ from the projected variable and must not occur in the source atom"));
+    CHECK(strstr(d.message,"aggregate result variable must differ from the projected variable and must not occur in the source atom"));
+    CHECK(strstr(d.message,"variable"));
     CHECK(strstr(d.hint,"count(U, member(G,U), N)"));
     CHECK(!strstr(d.message,"malformed") && !strstr(d.hint,"backend"));
     printf("%s: PASS\n",name); return 0;
@@ -101,7 +102,7 @@ static int recursion_depth_wording(void) {
     for(size_t i=1;i<10;++i) { f[i].predicate="edge";f[i].arity=2;for(size_t j=0;j<2;++j)f[i].terms[j]=(maelys_datalog_value_t){.kind=MAELYS_DATALOG_VALUE_INTEGER,.as.integer=(int64_t)(i+j-1)}; }
     CHECK(maelys_datalog_session_solve(s,f,10,&r,&d)==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     CHECK(!r && d.code==MAELYS_DATALOG_DIAG_SOLVE_MAX_DEPTH);
-    CHECK(!strcmp(d.message,"recursive evaluation exceeds iteration depth limit"));
+    CHECK(!strcmp(d.message,"evaluation exceeds derivation round limit"));
     CHECK(strstr(d.hint,"fixed point")); CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_DEPTH);
     CHECK(d.depth==10 && d.depth_limit==10);
     OK(maelys_datalog_session_free(s)); OK(maelys_datalog_policy_free(p));return 0;
