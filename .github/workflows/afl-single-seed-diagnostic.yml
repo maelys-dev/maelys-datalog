@@ -19,6 +19,8 @@ jobs:
       - name: Capture target stderr for one existing seed
         run: |
           source_tree=057b2bb5befe460c80785cf6552d71b12ccaad14
+          git fetch --depth=1 origin "$source_tree"
+          test "$(git rev-parse FETCH_HEAD^{tree})" = e03b050d10ac89f97f80ed0ade5ee337ca4c77ff
           mkdir "$RUNNER_TEMP/original"
           git archive "$source_tree" | tar -x -C "$RUNNER_TEMP/original"
           cd "$RUNNER_TEMP/original"
