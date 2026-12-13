@@ -90,14 +90,22 @@ and fact-capacity failures preserve the prior EDB. Conversion buffers, JavaScrip
 objects, returned strings and explanation text still allocate; the complete
 binding is not allocation-free. Explanation workspace is opt-in.
 
-An EDB for a ruleset with one enabled policy validates runtime predicate
-names, declared arities and EDB eligibility at append. For a ruleset with
-several policies, pass `rules.edb({ policyIndex: i })` to use policy `i`
-for append validation. An empty or multi-policy set without an explicit
-index defers vocabulary checks to solve. An invalid append preserves all
-previous facts. Its diagnostic index is zero-based within that append batch.
-The solve still validates against its own selected policy and enforces its
-capacity limits.
+### Input EDB validation
+
+With one enabled policy, `addFact` and `addFacts` check predicate membership,
+declared arity and runtime EDB eligibility against that policy before inserting
+facts. For several enabled policies, pass `rules.edb({ policyIndex: i })` to
+select the zero-based policy index for this check. An empty or multi-policy
+set without an explicit index defers the vocabulary check to solve.
+
+Handle vocabulary errors around append as well as solve. An append vocabulary
+error gives a zero-based index within the submitted batch. The whole rejected
+batch stays out of the buffer, earlier facts remain, and a mutable EDB accepts
+a corrected batch directly. Solve checks the complete buffer against its own
+selected policy, which can differ from the append policy, and enforces solve
+limits. An indexed solve input error refers to the entire buffer. A failed solve
+preserves the buffered facts. Use `clear()` on a mutable EDB or `reset()` to
+clear an EDB frozen by an earlier successful solve.
 
 ## Retained input transactions (0.17.0)
 

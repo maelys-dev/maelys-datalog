@@ -7,13 +7,26 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- C consumers can call `maelys_datalog_policy_validate_input_facts()` to check
+  a batch's predicate names, arities and EDB eligibility against one enabled
+  policy before insertion. The check is read-only and allocation-free.
+- Python EDB constructors accept `policy_index`, and JavaScript EDB options
+  accept `policyIndex`, for append validation. Python
+  `MaelysDatalogError.operation` identifies the binding operation when set.
+
 ### Changed
 
 - JavaScript and Python reject undeclared predicates, mismatched arities,
   and non-EDB predicates when facts are added to a buffer with a selected
   policy. The sole enabled policy is selected implicitly. For multi-policy
   sets, select the policy when creating the buffer to enable early rejection.
-  Buffered facts stay intact when a batch is rejected.
+  Buffered facts stay intact when a batch is rejected. Handle these errors at
+  append as well as solve. Append vocabulary errors index the supplied batch
+  from zero. See the
+  [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
+  and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
 
 ## 0.27.1 — 2026-11-07
 

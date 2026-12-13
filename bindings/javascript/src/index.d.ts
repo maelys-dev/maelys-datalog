@@ -38,9 +38,9 @@ export interface SessionOptions {
 export interface EdbOptions {
   factCapacity?: number;
   textCapacity?: number;
-  /** Validate appends against this enabled policy index. The sole policy is
-   * implicit. Omitting the index on an empty or multi-policy set defers the
-   * vocabulary checks to solve. */
+  /** Select the zero-based enabled policy index for append validation. The sole
+   * enabled policy is implicit. Omitting the index on an empty or multi-policy
+   * set defers vocabulary validation to solve. Solve selects its own policy. */
   policyIndex?: number;
 }
 /** Fixed retained-input storage, opt-in before a session's first solve.

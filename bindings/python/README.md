@@ -69,15 +69,15 @@ Python/CFFI conversions and objects still allocate.
 
 ## Public constructors and returned objects
 
-The constructor contract below is part of the proposed 0.22.0 compatibility
-baseline. Exporting a type in `__all__` makes its name available for annotations,
-inspection and exception handling; it does not make every way of constructing
-that type a supported operation.
+The 0.22.0 compatibility baseline covers the public constructors. The table
+includes the current additive options. Exported types in `__all__` are available
+for annotations, inspection and exception handling. The table identifies the
+supported ways to construct or obtain them.
 
 | Type | Public construction or access |
 | --- | --- |
 | `Engine` | `Engine()` |
-| `Edb` | `Edb(ruleset, *, fact_capacity=None, text_capacity=None)` or `ruleset.edb(...)` |
+| `Edb` | `Edb(ruleset, *, fact_capacity=None, text_capacity=None, policy_index=None)` or `ruleset.edb(...)` |
 | `Predicate` | `Predicate(name, arity, flags)` or its named class methods |
 | `SessionCapacities` | `SessionCapacities(input_facts=None, derived_facts=None, symbols=None, text_bytes=None)`; normalized values also come from `session.capacities` |
 | `InputBase` | `InputBase(incarnation, generation)` with exact unsigned 64-bit integers; current tokens also come from `inputs.base` |
@@ -89,7 +89,7 @@ that type a supported operation.
 | `ProgramCounts` | Returned by `ruleset.program_counts(...)` |
 | `Diagnostic` | Read from `error.diagnostic` |
 | `ResultTerm` | Returned inside `result.enumerate_raw(...)` |
-| `MaelysDatalogError` | Raised by native operations; catch it to inspect status and diagnostics |
+| `MaelysDatalogError` | Raised by binding operations; inspect `.status`, `.diagnostic` and `.operation` |
 
 Only the first five types have public constructors. The remaining constructors
 are internal, including the ones Python generates for frozen dataclasses.
@@ -251,12 +251,11 @@ one step; neither old implementation nor forwarding import is retained.
 | Destructors free native handles | Explicit `close()` or context managers; garbage collection only warns and does not free native resources |
 | EDB mutation permanently frozen after solve | Frozen until explicit `reset()`; repeated solves remain valid and existing results are independent |
 
-Policy-specific input errors (undeclared predicate, wrong declared arity, symbol
-budget) are reported at solve. Append still checks representation and its own
-fact/text budgets atomically. A prepared session allows only one live result;
-close it before the next solve. Convenience `ruleset.solve(edb)` creates a
-separate session for each result and therefore allows multiple live results.
-Neither path performs incremental evaluation.
+For the current timing of input errors, see
+[migration for validation at append](#migration-for-validation-at-append).
+A prepared session allows only one live result. Close it before the next solve.
+Convenience `ruleset.solve(edb)` creates a separate session for each result and
+therefore allows multiple live results. Both paths evaluate the full batch.
 
 Ground queries still cover query-capable policy, EDB and IDB facts; enumeration
 covers derived IDB facts only. An unknown query string returns `False` without
@@ -358,12 +357,13 @@ add_facts(iterable) ─────────┘          │
                            opaque session → result
 ```
 
-`add_fact()` calls the native append operation immediately. `add_facts()` accepts
-an iterable of `(predicate, terms)` pairs, including a generator. It snapshots
-terms into a temporary, entry-bounded staging area, then calls one atomic native
-append. Neither method retains a Python fact list after returning: C owns copied
-predicate names and UTF-8 symbol bytes. Later changes to the caller's term lists
-cannot change the EDB. Integers and booleans are copied by value.
+`add_fact()` stages one fact through the same checks as `add_facts()`, which
+accepts an iterable of `(predicate, terms)` pairs, including a generator. The
+methods snapshot terms into a temporary, entry-bounded staging area and validate
+against the append policy when one is selected, before one atomic native append.
+After a successful append, C owns the copied predicate names and UTF-8 symbol
+bytes. Changing the caller's term lists leaves the EDB intact. Integers and
+booleans are copied by value.
 
 Staging uses this EDB's actual `fact_capacity`, not the profile maximum. A
 capacity-four EDB rejects a five-item iterator before calling native code,
@@ -382,18 +382,14 @@ solve; `edb.close()` frees it and is idempotent.
 
 | Operation | Checks / effect |
 | --- | --- |
-| `add_fact()` / `add_facts()` | Copy values; check term kinds, maximum arity, entry count and each UTF-8 string's byte bound. |
-| `solve()` | Check the selected policy's domain, declared arity, symbol pool and per-predicate bounds; canonicalize and evaluate the whole input. |
+| `add_fact()` / `add_facts()` | Check representation and buffer limits. With an append policy, check predicate names, declared arities and EDB eligibility before copying the batch to native storage. |
+| `solve()` | Check all buffered facts against the policy selected for execution and enforce solve-time quotas, including symbol and per-predicate bounds. Canonicalize and evaluate the whole input. |
 | Successful solve | Result leases the session's reserved evaluation state. Python freezes that EDB for mutation until an explicit `reset()`. |
 | `reset()` on an EDB | Start a new empty input batch in the same storage, including after a successful solve. Existing results are unaffected. |
 | `close()` on an EDB | Free input storage; existing results remain valid. Parent `Ruleset`/`Engine` closure also frees EDBs. |
 
-**Observable timing change:** the total entry limit (before deduplication) and
-individual string bounds now fail at insertion, not at solve. Domain checks are
-still deferred because an input EDB is not tied to one policy in a manifest.
-This is full-batch evaluation, not incremental inference. Solving the same EDB
-again obtains another result lease; a reusable session still permits only one live
-result at a time. An input rejection publishes no result.
+Solving the same EDB again obtains another result lease. A reusable session still
+permits only one live result at a time. An input rejection publishes no result.
 
 The C facade exposes `maelys_datalog_input_edb_create/add_fact/add_facts/count/clear/free`
 and `maelys_datalog_session_solve_edb()`. Unlike Python's convenience lifecycle,
@@ -402,16 +398,31 @@ the call returns. C callers serialize access to each handle. The old array-based
 `maelys_datalog_session_solve()` remains supported; old core EDB names and symbols
 are unchanged. No private header is required.
 
-### Fixed input-storage budgets
+### Migration for validation at append
 
-With one enabled policy, `rules.edb()` validates runtime predicate names,
-declared arities and EDB eligibility at append. Pass `policy_index=i` to
-select an enabled policy for append validation in a multi-policy ruleset.
-Omitting the index on an empty or multi-policy set defers vocabulary checks
-to solve. An invalid append leaves earlier facts in place and reports the
-zero-based index within the supplied batch. On an append error, the
-`MaelysDatalogError.operation` identifies `add_fact` or `add_facts`.
-Solve still validates against its selected policy and enforces its capacities.
+In the 0.22.0 contract, vocabulary errors surfaced at `solve()`. With one
+enabled policy, `ruleset.edb()` now selects it automatically for both
+`add_fact()` and `add_facts()`. In a multi-policy ruleset, pass
+`policy_index=i` to select an enabled policy by its zero-based index. Omitting
+the index or passing `None` on an empty or multi-policy ruleset keeps vocabulary
+validation at solve.
+
+- Handle `MaelysDatalogError` around the append as well as the solve. For a
+  rejected append, the binding sets `.operation` to `add_fact` or `add_facts`
+  on errors it raises with this type. Conversion and iterator errors can raise
+  other exceptions.
+- For an undeclared predicate, wrong declared arity or ineligible EDB predicate
+  rejected at append, the diagnostic index is zero-based within that call's
+  batch. An indexed input error at solve refers to the complete EDB.
+- Correct or discard a rejected batch before retrying the append. The entire
+  rejected batch is absent and previously buffered facts are preserved. A
+  mutable EDB accepts a corrected batch directly.
+- Keep the solve handler for quotas and input checked against the execution
+  policy, which can differ from the append policy. When an error occurs at solve,
+  the buffered facts remain. Use `clear()` on a mutable EDB or `reset()` to
+  clear an EDB frozen by an earlier successful solve.
+
+### Fixed input-storage budgets
 
 The native input buffer does not allocate while appending or clearing facts.
 Its facts and copied strings share one fixed-capacity allocation made when
@@ -433,8 +444,8 @@ The default entry budget is the loaded profile's maximum EDB fact count. The
 default and maximum text budget is `engine.limits.input_edb_text_bytes`: 40 KiB
 in the current SMALL and LARGE profiles (32 KiB of native symbol storage plus
 8 KiB for predicate names), not a worst-case string allocation per fact. Smaller
-explicit budgets are supported. Domain validation and deterministic result symbol
-IDs are still assigned during solve; storage sharing does not expose native IDs.
+explicit budgets are supported. Solve validates the execution policy and assigns
+deterministic result symbol IDs. Storage sharing keeps native IDs private.
 
 For repeated requests, create the input buffer and a prepared session once:
 
@@ -772,7 +783,8 @@ The following contracts apply to the single binding:
   or use context managers to free the graph deterministically. An abandoned
   graph can retain native memory until process exit, even after the warning.
 - Inputs are strings/int64/bools, never raw result IDs; no ruleset `intern_symbol`.
-- EDB additions copy into native opaque storage; policy-specific validation occurs at solve.
+- EDB additions copy into opaque native storage and check the vocabulary when an
+  append policy is selected. Solve checks the execution policy and its quotas.
 - Native custom frontend/backend/planner/filter callbacks and program IR builders
   are separate extension-SDK APIs, not Python callback registrations here.
 - True incremental inference is not provided by the current engine API.
