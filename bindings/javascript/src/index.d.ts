@@ -169,8 +169,8 @@ export class Ruleset implements Disposable {
 }
 /** Reusable facts tied to one ruleset. Solve checks the selected policy's
  * predicates, declared arities, and solve-time capacities. A failed solve
- * leaves all facts in the EDB until clear or reset. A successful solve
- * freezes append and clear until reset. */
+ * leaves all facts in the EDB. A successful solve freezes append and clear
+ * until reset, even if a later solve fails. */
 export class Edb implements Disposable {
   private constructor();
   readonly count: number;
