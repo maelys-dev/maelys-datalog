@@ -27,6 +27,7 @@ jobs:
           make -f Makefile.afl afl-build
           addr2line -f -C -e build/afl/fuzz_parse_ruleset_afl 0x47afc9 0x3e494
           objdump -d -C --start-address=0x47af90 --stop-address=0x47b020 build/afl/fuzz_parse_ruleset_afl
+          objdump -s --start-address=0x530880 --stop-address=0x53089c build/afl/fuzz_parse_ruleset_afl
           rg -n '__AFL_FUZZ_TESTCASE_BUF|__AFL_LOOP' /usr/lib/afl /usr/include/afl* 2>/dev/null | head -n 24 || true
           seed=tests/corpus/boundary/max_body_literals_at_limit.dl
           sha256sum "$seed" build/afl/fuzz_parse_ruleset_afl
@@ -54,28 +55,6 @@ jobs:
           cat "$RUNNER_TEMP/fork.stdout" "$RUNNER_TEMP/fork.stderr"
           echo "AFL fuzz status: $fuzz_status"
           cat "$RUNNER_TEMP/fuzz.stdout" "$RUNNER_TEMP/fuzz.stderr"
-          # Controlled experiment: only remove the early deferred forkserver call
-          # from the throwaway source copy; retain the same engine, seed and flags.
-          sed -i '/^[[:space:]]*__AFL_INIT();$/d' tests/fuzz/fuzz_parse_ruleset_afl.c
-          make -f Makefile.afl afl-build BUILD=build/afl-auto-init
-          sha256sum build/afl-auto-init/fuzz_parse_ruleset_afl
-          set +e
-          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/auto-maps" -- build/afl-auto-init/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/auto.stdout" 2>"$RUNNER_TEMP/auto.stderr"
-          auto_status=$?
-          set -e
-          echo "Auto-init forkserver status: $auto_status"
-          cat "$RUNNER_TEMP/auto.stdout" "$RUNNER_TEMP/auto.stderr"
-          # Second controlled experiment: keep the original deferred init,
-          # but allow only one parsed input per forkserver child.
-          git -C "$GITHUB_WORKSPACE" show "$source_tree:tests/fuzz/fuzz_parse_ruleset_afl.c" > tests/fuzz/fuzz_parse_ruleset_afl.c
-          sed -i 's/__AFL_LOOP(10000)/__AFL_LOOP(1)/' tests/fuzz/fuzz_parse_ruleset_afl.c
-          make -f Makefile.afl afl-build BUILD=build/afl-one-iteration
-          set +e
-          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/one-maps" -- build/afl-one-iteration/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/one.stdout" 2>"$RUNNER_TEMP/one.stderr"
-          one_status=$?
-          set -e
-          echo "One-iteration forkserver status: $one_status"
-          cat "$RUNNER_TEMP/one.stdout" "$RUNNER_TEMP/one.stderr"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,6 +63,4 @@ jobs:
             ${{ runner.temp }}/direct.std*
             ${{ runner.temp }}/fork.std*
             ${{ runner.temp }}/fuzz.std*
-            ${{ runner.temp }}/auto.std*
-            ${{ runner.temp }}/one.std*
           retention-days: 3
