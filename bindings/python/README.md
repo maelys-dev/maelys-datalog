@@ -357,10 +357,18 @@ add_facts(iterable) ─────────┘          │
                            opaque session → result
 ```
 
-`add_fact()` stages one fact through the same checks as `add_facts()`, which
-accepts an iterable of `(predicate, terms)` pairs, including a generator. The
-methods snapshot terms into a temporary, entry-bounded staging area and validate
-against the append policy when one is selected, before one atomic native append.
+With an append policy, `add_fact()` checks each new predicate name and arity
+through the batch path. After a successful append, the EDB remembers that pair
+and can append it directly on later calls. The policy and its vocabulary are
+fixed, so `clear()` and `reset()` preserve the cache. The Python cache holds at
+most one pair per declared EDB predicate. If it cannot grow, the append still
+succeeds and a later call checks the pair again. Without an append policy,
+`add_fact()` uses the direct path from the first call. Both paths check term
+values and available storage on every call.
+
+`add_facts()` accepts an iterable of `(predicate, terms)` pairs, including a
+generator. It stages the full batch and checks it against the selected append
+policy, if any, before one atomic native append. It bypasses the Python cache.
 After a successful append, C owns the copied predicate names and UTF-8 symbol
 bytes. Changing the caller's term lists leaves the EDB intact. Integers and
 booleans are copied by value.
@@ -369,16 +377,18 @@ Staging uses this EDB's actual `fact_capacity`, not the profile maximum. A
 capacity-four EDB rejects a five-item iterator before calling native code,
 consuming at most the fifth item to detect overflow, never a sixth. For a batch
 within that bound, native append checks remaining capacity atomically, including
-facts already present. Python allocation remains bounded by the configured
-capacity, not necessarily by the number of currently free slots.
+facts already present. The configured capacity bounds staging even when fewer
+slots are free.
 
 Python type errors, malformed pairs, integers outside int64, embedded NULs,
-failed iteration, native storage-limit failures and Python/CFFI allocation failures reject
-the addition without appending any of that batch. Earlier successful additions
-remain. Empty batches are allowed while the EDB is mutable. Iterator side effects
-outside the batch are not rolled back. `len(edb)` counts stored entries before
-deduplication. `edb.clear()` empties an unsolved EDB, including after a rejected
-solve; `edb.close()` frees it and is idempotent.
+failed iteration, native storage-limit failures and Python/CFFI allocation
+failures during staging leave the batch out of the EDB. Earlier successful
+additions remain. Empty batches are allowed while the EDB is mutable. Iterator
+side effects outside the batch are not rolled back.
+
+`len(edb)` counts stored entries before deduplication. `edb.clear()` empties an
+unsolved EDB, including after a rejected solve. `edb.close()` frees it and is
+idempotent.
 
 | Operation | Checks / effect |
 | --- | --- |
@@ -413,7 +423,8 @@ validation at solve.
   other exceptions.
 - For an undeclared predicate, wrong declared arity or ineligible EDB predicate
   rejected at append, the diagnostic index is zero-based within that call's
-  batch. An indexed input error at solve refers to the complete EDB.
+  batch. The hint confirms that no facts from that batch were appended.
+  An indexed input error at solve refers to the complete EDB.
 - Correct or discard a rejected batch before retrying the append. The entire
   rejected batch is absent and previously buffered facts are preserved. A
   mutable EDB accepts a corrected batch directly.

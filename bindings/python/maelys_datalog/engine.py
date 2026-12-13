@@ -871,6 +871,9 @@ class Edb:
         elif not 0 <= policy_index < count:
             raise IndexError("policy_index outside the loaded policy set")
         self._policy_index = policy_index
+        # The append policy is fixed and its registry is frozen. Only successful
+        # pairs enter this EDB's memo, so clear() and reset() can keep it.
+        self._validated: set[tuple[str, int]] = set()
         limits = ruleset._engine.limits
         if fact_capacity is None:
             fact_capacity = limits.max_edb_facts
@@ -913,8 +916,36 @@ class Edb:
             raise RuntimeError("EDB is closed for mutation")
 
     def add_fact(self, predicate: str, terms: Sequence[object]) -> None:
-        """Copy one fact into C-owned storage using the batch checks."""
-        self._append(((predicate, terms),), "add_fact")
+        """Copy one fact, reusing a successful vocabulary check on this EDB."""
+        self._require_mutable()
+        # Only keep plain strings. A subclass can override equality or encoding.
+        if (type(predicate) is not str and self._policy_index is not None
+                and isinstance(predicate, str)):
+            predicate = str.__str__(predicate)
+        name = _name(predicate, "predicate")
+        normalized = _terms(terms)
+        if self._policy_index is not None:
+            key = (predicate, len(normalized))
+            if key not in self._validated:
+                # Validate the exact snapshot used for the key, even if reading
+                # the caller's sequence again would yield different terms.
+                self._append(((predicate, normalized),), "add_fact")
+                try:
+                    self._validated.add(key)
+                except MemoryError:
+                    # The fact is already committed. Revalidate on the next miss.
+                    pass
+                return
+
+        native = ffi.new("maelys_datalog_value_t[]", len(normalized)) if normalized else ffi.NULL
+        keepers: list[object] = []
+        for index, value in enumerate(normalized):
+            _fill_value(native[index], value, keepers)
+        self._require_mutable()
+        diagnostic = ffi.new("maelys_datalog_diagnostic_t *")
+        lib.maelys_datalog_diagnostic_init(diagnostic, ffi.sizeof("maelys_datalog_diagnostic_t"))
+        _check(lib.maelys_datalog_input_edb_add_fact(
+            self._edb, name, native, len(normalized), diagnostic), "add_fact", diagnostic)
 
     def add_facts(self, facts: Iterable[tuple[str, Sequence[object]]]) -> None:
         """Buffer an iterable atomically: validation/iteration failure adds nothing.

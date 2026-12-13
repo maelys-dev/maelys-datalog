@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -37,6 +38,11 @@ def bound_edb_rejects_invalid_append_atomically():
             ):
                 with pytest.raises(MaelysDatalogError) as single:
                     edb.add_fact(*bad)
+                with pytest.raises(MaelysDatalogError) as repeated:
+                    edb.add_fact(*bad)
+                assert repeated.value.operation == "add_fact"
+                assert repeated.value.diagnostic == single.value.diagnostic
+                assert usage(edb) == before
                 with pytest.raises(MaelysDatalogError) as batch:
                     edb.add_facts([("seed", ["discard"]), bad])
                 for index, error in enumerate((single.value, batch.value)):
@@ -45,12 +51,86 @@ def bound_edb_rejects_invalid_append_atomically():
                     assert error.diagnostic.phase == "input"
                     assert f"at index {index}:" in error.diagnostic.message
                     assert reason in error.diagnostic.message
+                    assert error.hint.startswith("No facts were appended.")
                 assert usage(edb) == before
             edb.add_fact("seed", ["retry"])
             with rules.solve(edb) as result:
                 assert result.contains_fact("out", ["keep"])
                 assert result.contains_fact("out", ["retry"])
                 assert not result.contains_fact("out", ["discard"])
+
+
+def single_fact_validation_reuses_only_successful_pairs():
+    class ReadOnce(list):
+        def __iter__(self):
+            assert not getattr(self, "read", False), "caller terms were read twice"
+            self.read = True
+            return super().__iter__()
+
+    class Alias(str):
+        # A user-defined name must not match a different native spelling.
+        def __hash__(self):
+            return hash("seed")
+
+        def __eq__(self, other):
+            return True
+
+    with Engine() as engine:
+        engine.register_domain("single_input", [
+            Predicate.edb("seed", 1), Predicate.edb("extra", 1), Predicate.idb_query("out", 1),
+        ])
+        with engine.load_inline_ruleset("single_input", "single", "out(X) :- seed(X).") as rules, \
+                closing(rules.edb(fact_capacity=1)) as edb:
+            with patch.object(edb, "_append", wraps=edb._append) as staged:
+                edb.add_fact("seed", ReadOnce(["kept"]))
+                assert staged.call_count == 1
+                with rules.solve(edb) as result:
+                    assert result.contains_fact("out", ["kept"])
+                for empty in (edb.reset, edb.clear):
+                    empty()
+                    staged.reset_mock()
+                    edb.add_fact("seed", [2])
+                    staged.assert_not_called()
+                    before = usage(edb)
+                    for name in ("missing", Alias("missing")):
+                        with pytest.raises(MaelysDatalogError, match="unknown predicate missing/1"):
+                            edb.add_fact(name, [1])
+                    for name in ("seed", "extra"):
+                        with pytest.raises(TypeError, match="^Datalog terms must be str, int, or bool$"):
+                            edb.add_fact(name, [None])
+                        with pytest.raises(MaelysDatalogError) as full:
+                            edb.add_fact(name, [3])
+                        assert full.value.operation == "add_fact"
+                        assert full.value.status == Status.PAYLOAD_TOO_LARGE
+                        assert full.value.message == (
+                            "Appending 1 entries to 1 exceeds input EDB capacity 1 (before deduplication).")
+                    assert usage(edb) == before
+                edb.clear()
+                staged.reset_mock()
+                edb.add_fact("extra", [4])
+                staged.assert_called_once()  # Capacity failures did not populate the memo.
+
+            # The native append has committed by the time the optional memo grows.
+            edb.clear()
+            with patch.object(edb, "_validated") as memo:
+                memo.__contains__.return_value = False
+                memo.add.side_effect = MemoryError
+                edb.add_fact("seed", [5])
+                memo.add.assert_called_once()
+            assert len(edb) == 1
+
+            with closing(rules.edb(text_capacity=5)) as small:
+                for warm in (False, True):
+                    if warm:
+                        small.add_fact("seed", [1])
+                        small.clear()
+                    before = usage(small)
+                    with pytest.raises(MaelysDatalogError) as overflow:
+                        small.add_fact("seed", ["x"])
+                    assert overflow.value.operation == "add_fact"
+                    assert overflow.value.message == (
+                        "Fact 0, term 0: input EDB text capacity exhausted (including NUL terminators).")
+                    assert usage(small) == before
 
 
 def early_validation_uses_selected_policy(tmp_path):
@@ -72,11 +152,21 @@ def early_validation_uses_selected_policy(tmp_path):
             fail_closed=True, capabilities=[], policies=policies)
         manifest.write_text(json.dumps(document))
         with engine.load_manifest(manifest) as rules, closing(rules.edb()) as deferred, \
-                closing(rules.edb(policy_index=1)) as selected:
-            with pytest.raises(MaelysDatalogError, match="unknown predicate first"):
-                selected.add_fact("first", [1])
+                closing(rules.edb(policy_index=0)) as first, closing(rules.edb(policy_index=1)) as selected:
+            first.add_fact("first", [1])
+            selected.add_fact("second", [42])
+            for edb, other in ((first, "second"), (selected, "first")):
+                before = usage(edb)
+                with pytest.raises(MaelysDatalogError, match=f"unknown predicate {other}"):
+                    edb.add_fact(other, [1])
+                assert usage(edb) == before
+            with patch.object(deferred, "_append", wraps=deferred._append) as staged:
+                deferred.add_fact("unknown", [1])
+                assert len(deferred) == 1
+                staged.assert_not_called()
+                deferred.clear()
+            deferred.add_fact("second", [42])
             for edb in (deferred, selected):
-                edb.add_fact("second", [42])
                 with pytest.raises(MaelysDatalogError, match="unknown predicate second"):
                     rules.solve(edb, policy_index=0)
                 with rules.solve(edb, policy_index=1) as result:
@@ -92,7 +182,7 @@ def early_validation_uses_selected_policy(tmp_path):
                 rules.edb(policy_index=0)
 
 
-@pytest.mark.parametrize("case", ["append", "policy"])
+@pytest.mark.parametrize("case", ["append", "single", "policy"])
 def test_append_validation_in_isolated_registry(case, tmp_path):
     # The native domain registry is process-wide and has a fixed capacity.
     completed = subprocess.run([sys.executable, __file__, case, str(tmp_path)],
@@ -103,5 +193,7 @@ def test_append_validation_in_isolated_registry(case, tmp_path):
 if __name__ == "__main__":
     if sys.argv[1] == "append":
         bound_edb_rejects_invalid_append_atomically()
+    elif sys.argv[1] == "single":
+        single_fact_validation_reuses_only_successful_pairs()
     else:
         early_validation_uses_selected_policy(Path(sys.argv[2]))
