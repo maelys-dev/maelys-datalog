@@ -100,6 +100,23 @@ An EDB frozen by an earlier successful solve still requires `reset()`.
 Conversion buffers, JavaScript objects, returned strings and explanation text
 still allocate. Explanation workspace is opt-in.
 
+### Input EDB validation
+
+With one enabled policy, `addFact` and `addFacts` check predicate membership,
+declared arity and runtime EDB eligibility against that policy before inserting
+facts. For several enabled policies, pass `rules.edb({ policyIndex: i })` to
+select the zero-based policy index for this check. An empty or multi-policy
+set without an explicit index defers the vocabulary check to solve.
+
+Handle vocabulary errors around append as well as solve. An append vocabulary
+error gives a zero-based index within the submitted batch. The hint confirms
+that no facts from that batch were appended. Earlier facts remain in the buffer
+and a mutable EDB accepts a corrected batch directly. Solve checks the entire
+buffer against its own policy, which can differ from the append policy, and
+enforces solve limits. An indexed solve input error refers to the entire
+buffer. A failed solve preserves the buffered facts. Use `clear()` on a mutable
+EDB or `reset()` to clear an EDB frozen by an earlier successful solve.
+
 ## Retained input transactions (0.17.0)
 
 Node and WASM expose the same `SessionInputs` and immutable `InputBase`:

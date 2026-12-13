@@ -35,7 +35,14 @@ export interface SessionOptions {
   capacities?: CapacityOptions;
 }
 /** Bounds for the reusable input buffer; independent of session quotas. */
-export interface EdbOptions { factCapacity?: number; textCapacity?: number }
+export interface EdbOptions {
+  factCapacity?: number;
+  textCapacity?: number;
+  /** Select the zero-based enabled policy index for append validation. The sole
+   * enabled policy is implicit. Omitting the index on an empty or multi-policy
+   * set defers vocabulary validation to solve. Solve selects its own policy. */
+  policyIndex?: number;
+}
 /** Fixed retained-input storage, opt-in before a session's first solve.
  * Omitted factCapacity defaults to E; omitted batch capacities to factCapacity.
  * symbols extends the immutable program vocabulary. Zero capacities are legal. */

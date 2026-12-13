@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "src/public/maelys_datalog_public_internal.h"
+#include "src/core/maelys_datalog_prepared_session.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,6 +66,44 @@ static maelys_datalog_status_t input_error(
                  "No facts were appended. Batch fact/term indices are zero-based; correct the batch and retry.");
     }
     return status;
+}
+
+maelys_datalog_status_t maelys_datalog_policy_validate_input_facts(
+    const maelys_datalog_policy_t *policy, size_t policy_index,
+    const maelys_datalog_fact_t *facts, size_t count,
+    maelys_datalog_diagnostic_t *diag) {
+    maelys_datalog_status_t status = maelys_datalog_diagnostic_clear(diag);
+    if (status) return status;
+    if (!policy || (!facts && count)) return MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
+    if (!maelys_datalog_policy_is_live(policy)) return MAELYS_DATALOG_STATUS_INVALID_STATE;
+    if (policy_index >= policy->set.policy_count) return MAELYS_DATALOG_STATUS_NOT_FOUND;
+
+    const maelys_datalog_predicate_registry_t *registry =
+        &policy->set.policies[policy_index].registry;
+    const char *last_name = NULL;
+    size_t last_arity = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const maelys_datalog_fact_t *fact = &facts[i];
+        if (!fact->predicate)
+            return input_error(diag, MAELYS_DATALOG_STATUS_INVALID_ARGUMENT,
+                               "Invalid fact at index %zu: predicate is NULL.", i);
+        if (fact->arity > MAELYS_DATALOG_MAX_TERMS)
+            return input_error(diag, MAELYS_DATALOG_STATUS_INVALID_ARGUMENT,
+                               "Invalid fact at index %zu (%.63s): arity %zu exceeds limit %u.",
+                               i, fact->predicate, fact->arity, MAELYS_DATALOG_MAX_TERMS);
+        /* The selected registry and borrowed names are stable for this call. */
+        if (last_name && fact->arity == last_arity &&
+            (fact->predicate == last_name || strcmp(fact->predicate, last_name) == 0))
+            continue;
+        maelys_datalog_predicate_id_t pid;
+        char message[sizeof(diag->message)];
+        status = (maelys_datalog_status_t)maelys_datalog_check_input_predicate(
+            registry, fact, i, &pid, message, sizeof(message));
+        if (status) return input_error(diag, status, "%s", message);
+        last_name = fact->predicate;
+        last_arity = fact->arity;
+    }
+    return MAELYS_DATALOG_STATUS_OK;
 }
 
 /* Header size is rounded for the public fact array. The arena is never grown;
