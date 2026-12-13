@@ -48,6 +48,27 @@ static void vars_in_arith_expr(const maelys_datalog_rule_t *rule, uint8_t root, 
     }
 }
 
+/* The validated expression trees are bounded. Visit leaves in source order,
+ * even when only one operand of a comparison has a simple term. */
+static unsigned first_unsafe_expr_variable(const maelys_datalog_rule_t *rule,
+                                           uint8_t root, uint32_t mask) {
+    if (root >= rule->expr_node_count)
+        return MAELYS_DATALOG_MAX_RULE_VARIABLES;
+    const maelys_datalog_arith_expr_node_t *node = &rule->expr_nodes[root];
+    if (node->kind == MAELYS_DATALOG_ARITH_EXPR_VAR) {
+        unsigned variable = node->term.as.variable;
+        if (variable < MAELYS_DATALOG_MAX_RULE_VARIABLES &&
+            (mask & (UINT32_C(1) << variable)))
+            return variable;
+    } else if (node->kind != MAELYS_DATALOG_ARITH_EXPR_INT_LITERAL) {
+        unsigned left = first_unsafe_expr_variable(rule, node->left, mask);
+        if (left != MAELYS_DATALOG_MAX_RULE_VARIABLES)
+            return left;
+        return first_unsafe_expr_variable(rule, node->right, mask);
+    }
+    return MAELYS_DATALOG_MAX_RULE_VARIABLES;
+}
+
 /* Error-path only. Reuse retained spellings; the parser refines the source
  * position from its original input without retaining another names/offset table. */
 static void unsafe_variable(validation_context_t *p,
@@ -66,8 +87,15 @@ static void unsafe_variable(validation_context_t *p,
     } while (0)
     for (size_t i = 0; i < rule->head.arity; ++i)
         PICK(&rule->head.terms[i]);
-    for (size_t i = 0; i < rule->body_count; ++i) {
+    for (size_t i = 0; i < rule->body_count &&
+                       variable == MAELYS_DATALOG_MAX_RULE_VARIABLES; ++i) {
         const maelys_datalog_literal_t *l = &rule->body[i];
+        if (l->kind == MAELYS_DATALOG_LITERAL_COMPARISON && l->has_arith_expr) {
+            variable = first_unsafe_expr_variable(rule, l->lhs_expr_root, mask);
+            if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES)
+                variable = first_unsafe_expr_variable(rule, l->rhs_expr_root, mask);
+            continue;
+        }
         if (maelys_datalog_literal_is_aggregate(l->kind))
             PICK(&l->lhs);
         if (l->kind == MAELYS_DATALOG_LITERAL_ATOM ||
@@ -83,9 +111,6 @@ static void unsafe_variable(validation_context_t *p,
         if (l->kind == MAELYS_DATALOG_LITERAL_FILTER)
             PICK(&l->filter_value);
     }
-    for (size_t i = 0; i < rule->expr_node_count; ++i)
-        if (rule->expr_nodes[i].kind == MAELYS_DATALOG_ARITH_EXPR_VAR)
-            PICK(&rule->expr_nodes[i].term);
 #undef PICK
     if (variable == MAELYS_DATALOG_MAX_RULE_VARIABLES)
         return;
@@ -340,24 +365,30 @@ cycle_location_found:;
                         "reduce the required number of strata");
         maelys_datalog_internal_diagnostic_set_limit(p->diag,
             MAELYS_DATALOG_LIMIT_MAX_STRATA, (size_t)max + 1u, MAELYS_DATALOG_MAX_STRATA);
-        for(size_t r=0;r<ruleset->rule_count;++r) {
-            size_t pid=ruleset->rules[r].head.predicate_id;
-            if(ruleset->strata[pid]!=max)continue;
-            int carries_maximum = 0;
+        /* Positive edges can inherit the maximum, including via a self-loop.
+         * Report the first strict dependency that actually requires it. */
+        for (size_t r = 0; r < ruleset->rule_count; ++r) {
             const maelys_datalog_rule_t *rule = &ruleset->rules[r];
+            maelys_datalog_predicate_id_t pid = rule->head.predicate_id;
+            if (ruleset->strata[pid] != max)
+                continue;
             for (size_t j = 0; j < rule->body_count; ++j) {
                 const maelys_datalog_literal_t *literal = &rule->body[j];
-                int strict = literal->kind == MAELYS_DATALOG_LITERAL_NEGATED_ATOM ||
-                             maelys_datalog_literal_is_aggregate(literal->kind);
-                if (literal->kind != MAELYS_DATALOG_LITERAL_ATOM && !strict) continue;
-                if (ruleset->strata[literal->atom.predicate_id] + (unsigned)strict == max)
-                    carries_maximum = 1;
+                if (literal->kind != MAELYS_DATALOG_LITERAL_NEGATED_ATOM &&
+                    !maelys_datalog_literal_is_aggregate(literal->kind))
+                    continue;
+                if (ruleset->strata[literal->atom.predicate_id] + 1u != max)
+                    continue;
+                if (p->diag) {
+                    p->diag->line = ruleset->rule_sources[r].line;
+                    p->diag->column = ruleset->rule_sources[r].column;
+                }
+                const maelys_datalog_predicate_entry_t *pred =
+                    maelys_datalog_predicate_registry_get(&ruleset->registry, pid);
+                if (pred)
+                    maelys_datalog_internal_diagnostic_set_predicate(p->diag, pred->name, pred->arity);
+                return MAELYS_ERR_INVALID_FIELD;
             }
-            if (!carries_maximum) continue;
-            if(p->diag){p->diag->line=ruleset->rule_sources[r].line;p->diag->column=ruleset->rule_sources[r].column;}
-            const maelys_datalog_predicate_entry_t *pred=maelys_datalog_predicate_registry_get(&ruleset->registry,pid);
-            if(pred)maelys_datalog_internal_diagnostic_set_predicate(p->diag,pred->name,pred->arity);
-            break;
         }
         return MAELYS_ERR_INVALID_FIELD;
     }

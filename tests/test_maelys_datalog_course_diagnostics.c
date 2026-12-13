@@ -86,6 +86,9 @@ int main(void) {
     const maelys_datalog_domain_t domain = {"course_diag", defs, 22, NULL, 0};
     CHECK(!maelys_datalog_domain_register(&domain));
     location("allow(U, R, O) :- request(U, R, X).", "O", 1, 13);
+    location("out(X) :- seed(X), A + 1 = B.", "A", 1, 20);
+    location("out(X) :- seed(X),\n  X + Z * 2 = A.", "Z", 2, 7);
+    location("out(X) :- seed(X), X + 1 = Missing.", "Missing", 1, 28);
     location("bad(G, U) :- group(G), count(U, member(G, U), U).", "U", 1, 8);
     const char *missing = "bad(G, N) :- group(G), count(U, member(G, X), N).";
     location(missing, "U", 1, (size_t)(strchr(missing, 'U') - missing) + 1);
@@ -114,11 +117,22 @@ int main(void) {
     CHECK(d.line == 1 && d.column == 1);
     CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_CAPACITY);
     CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_DEPTH);
-    char multiple[4096] = "s1(X) :- seed(X).\n";
-    strcat(multiple, strata);
-    d = load_error(multiple);
-    CHECK(d.code == MAELYS_DATALOG_DIAG_POLICY_NOT_STRATIFIABLE);
-    CHECK(d.line == 2 && d.column == 1);
+    /* Neither an unrelated rule nor a positive edge imposes the extra stratum. */
+    const char *prefixes[] = {"s1(X) :- seed(X).", "s1(X) :- s1(X).",
+                              "out(X) :- s1(X)."};
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); ++i) {
+        char multiple[4096];
+        snprintf(multiple, sizeof(multiple), "%s\n%s", prefixes[i], strata);
+        d = load_error(multiple);
+        CHECK(d.code == MAELYS_DATALOG_DIAG_POLICY_NOT_STRATIFIABLE);
+        CHECK(d.line == 2 && d.column == 1);
+        CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
+        CHECK(!strcmp(d.predicate, "s1") && d.arity == 1);
+        CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_CAPACITY);
+        CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_DEPTH);
+        CHECK(d.limit_kind == MAELYS_DATALOG_LIMIT_MAX_STRATA);
+        CHECK(d.observed_count == 11 && d.depth == d.observed_count);
+    }
     char deep[2048] = "";
     for (int i = 13; i > 1; --i) {
         char row[80];
