@@ -25,6 +25,7 @@ jobs:
           git archive "$source_tree" | tar -x -C "$RUNNER_TEMP/original"
           cd "$RUNNER_TEMP/original"
           make -f Makefile.afl afl-build
+          addr2line -f -C -e build/afl/fuzz_parse_ruleset_afl 0x47afc9 0x3e494
           seed=tests/corpus/boundary/max_body_literals_at_limit.dl
           sha256sum "$seed" build/afl/fuzz_parse_ruleset_afl
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1:symbolize=0
