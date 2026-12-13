@@ -36,6 +36,26 @@ int main(void) {
           == MAELYS_DATALOG_STATUS_NOT_FOUND);
     CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, NULL, 1, &early)
           == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+
+    /* Equal names may come from different caller buffers. A change to the
+     * arity must still be detected at its first occurrence. */
+    const char seed_a[] = "seed", seed_b[] = "seed";
+    maelys_datalog_fact_t repeated[] = {facts[0], facts[0], facts[0], facts[0]};
+    repeated[0].predicate = seed_a;
+    repeated[1].predicate = seed_b;
+    repeated[2].predicate = seed_b;
+    repeated[2].arity = 0;
+    repeated[3].predicate = NULL;
+    CHECK(!maelys_datalog_policy_validate_input_facts(policy, 0, repeated, 2, &early));
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, repeated, 4, &early)
+          == MAELYS_DATALOG_STATUS_INVALID_FIELD);
+    CHECK(strstr(early.message, "Invalid fact at index 2: seed expects 1 arguments"));
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, repeated + 2, 2, &early)
+          == MAELYS_DATALOG_STATUS_INVALID_FIELD);
+    CHECK(strstr(early.message, "Invalid fact at index 0: seed expects 1 arguments"));
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, repeated + 3, 1, &early)
+          == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+
     const struct {
         const char *predicate;
         size_t arity;
