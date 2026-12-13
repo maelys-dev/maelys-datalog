@@ -65,6 +65,17 @@ jobs:
           set -e
           echo "Auto-init forkserver status: $auto_status"
           cat "$RUNNER_TEMP/auto.stdout" "$RUNNER_TEMP/auto.stderr"
+          # Second controlled experiment: keep the original deferred init,
+          # but allow only one parsed input per forkserver child.
+          git -C "$GITHUB_WORKSPACE" show "$source_tree:tests/fuzz/fuzz_parse_ruleset_afl.c" > tests/fuzz/fuzz_parse_ruleset_afl.c
+          sed -i 's/__AFL_LOOP(10000)/__AFL_LOOP(1)/' tests/fuzz/fuzz_parse_ruleset_afl.c
+          make -f Makefile.afl afl-build BUILD=build/afl-one-iteration
+          set +e
+          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/one-maps" -- build/afl-one-iteration/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/one.stdout" 2>"$RUNNER_TEMP/one.stderr"
+          one_status=$?
+          set -e
+          echo "One-iteration forkserver status: $one_status"
+          cat "$RUNNER_TEMP/one.stdout" "$RUNNER_TEMP/one.stderr"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -74,4 +85,5 @@ jobs:
             ${{ runner.temp }}/fork.std*
             ${{ runner.temp }}/fuzz.std*
             ${{ runner.temp }}/auto.std*
+            ${{ runner.temp }}/one.std*
           retention-days: 3
