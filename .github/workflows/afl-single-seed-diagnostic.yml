@@ -54,6 +54,17 @@ jobs:
           cat "$RUNNER_TEMP/fork.stdout" "$RUNNER_TEMP/fork.stderr"
           echo "AFL fuzz status: $fuzz_status"
           cat "$RUNNER_TEMP/fuzz.stdout" "$RUNNER_TEMP/fuzz.stderr"
+          # Controlled experiment: only remove the early deferred forkserver call
+          # from the throwaway source copy; retain the same engine, seed and flags.
+          sed -i '/^[[:space:]]*__AFL_INIT();$/d' tests/fuzz/fuzz_parse_ruleset_afl.c
+          make -f Makefile.afl afl-build BUILD=build/afl-auto-init
+          sha256sum build/afl-auto-init/fuzz_parse_ruleset_afl
+          set +e
+          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/auto-maps" -- build/afl-auto-init/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/auto.stdout" 2>"$RUNNER_TEMP/auto.stderr"
+          auto_status=$?
+          set -e
+          echo "Auto-init forkserver status: $auto_status"
+          cat "$RUNNER_TEMP/auto.stdout" "$RUNNER_TEMP/auto.stderr"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -62,4 +73,5 @@ jobs:
             ${{ runner.temp }}/direct.std*
             ${{ runner.temp }}/fork.std*
             ${{ runner.temp }}/fuzz.std*
+            ${{ runner.temp }}/auto.std*
           retention-days: 3
