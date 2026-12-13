@@ -426,6 +426,9 @@ class Ruleset:
         self._results: list[SolveResult] = []
         self._sessions: list[Session] = []
         self._edbs: list[Edb] = []
+        # Each loaded policy has a frozen registry. Only successful (name,
+        # arity) pairs are shared, never buffered facts or capacity decisions.
+        self._validated_inputs: dict[int, set[tuple[str, int]]] = {}
 
     def _require_open(self) -> None:
         self._engine._require_open()
@@ -570,6 +573,7 @@ class Ruleset:
             edb.close()
         _check(lib.maelys_datalog_policy_free(self._policy), "free policy")
         self._policy = ffi.NULL
+        self._validated_inputs.clear()
         self._closed = True
         self._engine._rulesets.remove(self)
 
@@ -862,18 +866,17 @@ class Edb:
                  text_capacity: int | None = None, policy_index: int | None = None) -> None:
         ruleset._require_open()
         self._ruleset = ruleset
-        if policy_index is not None and (
-                isinstance(policy_index, bool) or not isinstance(policy_index, int)):
-            raise TypeError("policy_index must be an int")
+        if policy_index is not None:
+            if isinstance(policy_index, bool) or not isinstance(policy_index, int):
+                raise TypeError("policy_index must be an int")
+            # Use the same plain integer for bounds, memo lookup and CFFI.
+            policy_index = int.__index__(policy_index)
         count = ruleset.policy_count
         if policy_index is None:
             policy_index = 0 if count == 1 else None
         elif not 0 <= policy_index < count:
             raise IndexError("policy_index outside the loaded policy set")
         self._policy_index = policy_index
-        # The append policy is fixed and its registry is frozen. Only successful
-        # pairs enter this EDB's memo, so clear() and reset() can keep it.
-        self._validated: set[tuple[str, int]] = set()
         limits = ruleset._engine.limits
         if fact_capacity is None:
             fact_capacity = limits.max_edb_facts
@@ -887,6 +890,15 @@ class Edb:
             raise TypeError("text_capacity must be an int")
         if not 0 <= text_capacity <= limits.input_edb_text_bytes:
             raise ValueError(f"text_capacity must be between 0 and {limits.input_edb_text_bytes}")
+        # Unbound EDBs defer vocabulary checks to solve. With a fixed policy,
+        # clear() and reset() preserve the shared vocabulary checks.
+        self._validated: set[tuple[str, int]] | None = None
+        if policy_index is not None:
+            memo = ruleset._validated_inputs.get(policy_index)
+            if memo is None:
+                memo = set()
+                ruleset._validated_inputs[policy_index] = memo
+            self._validated = memo
         out = ffi.new("maelys_datalog_input_edb_t **")
         _check(lib.maelys_datalog_input_edb_create_with_capacity(
             fact_capacity, text_capacity, out), "create input EDB")
@@ -916,7 +928,7 @@ class Edb:
             raise RuntimeError("EDB is closed for mutation")
 
     def add_fact(self, predicate: str, terms: Sequence[object]) -> None:
-        """Copy one fact, reusing a successful vocabulary check on this EDB."""
+        """Copy one fact, reusing a vocabulary check for the selected policy."""
         self._require_mutable()
         # Only keep plain strings. A subclass can override equality or encoding.
         if (type(predicate) is not str and self._policy_index is not None
@@ -924,7 +936,7 @@ class Edb:
             predicate = str.__str__(predicate)
         name = _name(predicate, "predicate")
         normalized = _terms(terms)
-        if self._policy_index is not None:
+        if self._validated is not None:
             key = (predicate, len(normalized))
             if key not in self._validated:
                 # Validate the exact snapshot used for the key, even if reading
@@ -1016,6 +1028,7 @@ class Edb:
             return
         _check(lib.maelys_datalog_input_edb_free(self._edb), "free input EDB")
         self._edb = ffi.NULL
+        self._validated = None
         self._closed = True
         self._ruleset._edbs.remove(self)
 

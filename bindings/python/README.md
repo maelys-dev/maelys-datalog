@@ -358,13 +358,17 @@ add_facts(iterable) ─────────┘          │
 ```
 
 With an append policy, `add_fact()` checks each new predicate name and arity
-through the batch path. After a successful append, the EDB remembers that pair
-and can append it directly on later calls. The policy and its vocabulary are
-fixed, so `clear()` and `reset()` preserve the cache. The Python cache holds at
-most one pair per declared EDB predicate. If it cannot grow, the append still
-succeeds and a later call checks the pair again. Without an append policy,
-`add_fact()` uses the direct path from the first call. Both paths check term
-values and available storage on every call.
+through the batch path. After a successful append, the `Ruleset` remembers
+that pair for the selected policy. All EDBs using that policy on the same
+`Ruleset` can then append the pair directly, even after the first EDB closes.
+Each policy has a fixed vocabulary, so `clear()` and `reset()` preserve these
+checks. Each policy caches at most one pair per declared EDB predicate.
+If the cache cannot grow after an append, the fact stays committed and a
+later call checks the pair again. Without an append policy, `add_fact()`
+always takes the direct path and never touches the cache.
+
+Term values and available storage are checked on every call. Each EDB owns
+its facts and enforces its own limits.
 
 `add_facts()` accepts an iterable of `(predicate, terms)` pairs, including a
 generator. It stages the full batch and checks it against the selected append

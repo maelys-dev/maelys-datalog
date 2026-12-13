@@ -119,18 +119,51 @@ def single_fact_validation_reuses_only_successful_pairs():
                 memo.add.assert_called_once()
             assert len(edb) == 1
 
-            with closing(rules.edb(text_capacity=5)) as small:
-                for warm in (False, True):
-                    if warm:
-                        small.add_fact("seed", [1])
-                        small.clear()
-                    before = usage(small)
-                    with pytest.raises(MaelysDatalogError) as overflow:
-                        small.add_fact("seed", ["x"])
-                    assert overflow.value.operation == "add_fact"
-                    assert overflow.value.message == (
-                        "Fact 0, term 0: input EDB text capacity exhausted (including NUL terminators).")
-                    assert usage(small) == before
+        # The first text failure must exercise validation even when other
+        # EDBs have already used seed/1 on the previous ruleset.
+        with engine.load_inline_ruleset("single_input", "small", "out(X) :- seed(X).") as rules, \
+                closing(rules.edb(text_capacity=5)) as small:
+            for warm in (False, True):
+                if warm:
+                    with closing(rules.edb()) as other:
+                        other.add_fact("seed", [1])
+                before = usage(small)
+                with patch.object(small, "_append", wraps=small._append) as staged, \
+                        pytest.raises(MaelysDatalogError) as overflow:
+                    small.add_fact("seed", ["x"])
+                assert staged.call_count == (0 if warm else 1)
+                assert overflow.value.operation == "add_fact"
+                assert overflow.value.message == (
+                    "Fact 0, term 0: input EDB text capacity exhausted (including NUL terminators).")
+                assert usage(small) == before
+
+
+def shared_validation_stays_with_one_ruleset():
+    with Engine() as engine:
+        engine.register_domain("shared_input", [Predicate.edb("seed", 1), Predicate.idb_query("out", 1)])
+        with engine.load_inline_ruleset("shared_input", "a", "out(X) :- seed(X).") as rules:
+            with closing(rules.edb()) as first:
+                first.add_fact("seed", ["old"])
+            with closing(rules.edb(policy_index=0)) as second:
+                with patch.object(second, "_append", wraps=second._append) as staged:
+                    second.add_fact("seed", ["new"])
+                    staged.assert_not_called()
+                before = usage(second)
+                for name, terms in (("missing", [1]), ("seed", [1, 2])):
+                    for _ in range(2):
+                        with pytest.raises(MaelysDatalogError, match="Invalid fact at index 0") as bad:
+                            second.add_fact(name, terms)
+                        assert bad.value.operation == "add_fact"
+                        assert bad.value.status == Status.INVALID_FIELD
+                        assert usage(second) == before
+                with rules.solve(second) as result:
+                    assert result.contains_fact("out", ["new"])
+                    assert not result.contains_fact("out", ["old"])
+            with engine.load_inline_ruleset("shared_input", "b", "out(X) :- seed(X).") as other, \
+                    closing(other.edb()) as separate:
+                with patch.object(separate, "_append", wraps=separate._append) as staged:
+                    separate.add_fact("seed", [1])
+                    staged.assert_called_once()
 
 
 def early_validation_uses_selected_policy(tmp_path):
@@ -160,6 +193,33 @@ def early_validation_uses_selected_policy(tmp_path):
                 with pytest.raises(MaelysDatalogError, match=f"unknown predicate {other}"):
                     edb.add_fact(other, [1])
                 assert usage(edb) == before
+            # A caller-supplied int subclass must not select another policy's
+            # memo via equality or hide an invalid index via comparisons.
+            class OtherIndex(int):
+                def __eq__(self, other):
+                    return True
+
+                def __hash__(self):
+                    return hash(0)
+
+                def __lt__(self, other):
+                    return True
+
+                def __int__(self):
+                    return 0
+
+            with closing(rules.edb(policy_index=OtherIndex(1))) as alias:
+                with pytest.raises(MaelysDatalogError, match="unknown predicate first/1"):
+                    alias.add_fact("first", [1])
+                alias.add_fact("second", [1])
+            with pytest.raises(IndexError):
+                rules.edb(policy_index=OtherIndex(2))
+            with patch.object(rules, "_validated_inputs") as cache:
+                with closing(rules.edb()) as unbound:
+                    unbound.add_fact("first", [1])
+                    unbound.add_fact("unknown", [1])
+                    assert len(unbound) == 2
+                assert not cache.mock_calls
             with patch.object(deferred, "_append", wraps=deferred._append) as staged:
                 deferred.add_fact("unknown", [1])
                 assert len(deferred) == 1
@@ -182,7 +242,7 @@ def early_validation_uses_selected_policy(tmp_path):
                 rules.edb(policy_index=0)
 
 
-@pytest.mark.parametrize("case", ["append", "single", "policy"])
+@pytest.mark.parametrize("case", ["append", "single", "shared", "policy"])
 def test_append_validation_in_isolated_registry(case, tmp_path):
     # The native domain registry is process-wide and has a fixed capacity.
     completed = subprocess.run([sys.executable, __file__, case, str(tmp_path)],
@@ -195,5 +255,7 @@ if __name__ == "__main__":
         bound_edb_rejects_invalid_append_atomically()
     elif sys.argv[1] == "single":
         single_fact_validation_reuses_only_successful_pairs()
+    elif sys.argv[1] == "shared":
+        shared_validation_stays_with_one_ruleset()
     else:
         early_validation_uses_selected_policy(Path(sys.argv[2]))
