@@ -31,8 +31,8 @@ jobs:
           export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
           mkdir "$RUNNER_TEMP/seed"
           cp "$seed" "$RUNNER_TEMP/seed/"
-          map_size=$(AFL_DUMP_MAP_SIZE=1 build/afl/fuzz_parse_ruleset_afl </dev/null)
-          echo "Target map size: $map_size"
+          # The original afl-fuzz log reported 77587 entries. Test showmap with room for them.
+          map_size=131072
           old_core_pattern=$(sysctl -n kernel.core_pattern)
           trap 'sudo sysctl -w "kernel.core_pattern=$old_core_pattern" >/dev/null' EXIT
           sudo sysctl -w kernel.core_pattern=core
