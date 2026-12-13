@@ -255,6 +255,37 @@ for (const runtime of runtimes) {
       return error.status === S.PAYLOAD_TOO_LARGE;
     });
   });
+  test(`${runtime}: solve reports an index in the entire input EDB`, async t => {
+    const { rules, edb } = await basic(t);
+    edb.addFact('seed', ['first']);
+    edb.addFacts([f('seed', 'second'), f('missing', 'third')]);
+    const before = edb.usage;
+    const checkError = error => {
+      assert.equal(error.diagnostic.phase, 'input');
+      assert.equal(error.diagnostic.message, 'Invalid fact at index 2: unknown predicate missing/1.');
+      assert.match(error.message, /Index is zero-based within the input EDB\./);
+      return status(S.INVALID_FIELD)(error);
+    };
+    assert.throws(() => rules.solve(edb), checkError);
+    const session = rules.prepare();
+    assert.throws(() => session.solve(edb), checkError);
+    session.close();
+    assert.deepEqual(edb.usage, before);
+  });
+  test(`${runtime}: fractional numbers and unsafe integers get different messages`, async t => {
+    const { rules, edb } = await basic(t);
+    assert.throws(() => edb.addFact('seed', [1.5]), {
+      name: 'RangeError', message: 'Expected a finite integer number'
+    });
+    assert.throws(() => edb.addFact('seed', [Number.MAX_SAFE_INTEGER + 1]), {
+      name: 'RangeError', message: 'Use bigint for integers outside the exact number range'
+    });
+    assert.equal(edb.count, 0);
+    edb.addFact('seed', [9007199254740992n]);
+    const result = rules.solve(edb);
+    assert.equal(result.containsFact('allow', [9007199254740992n]), true);
+    result.close();
+  });
   test(`${runtime}: failed solve is retryable and diagnostics are immutable snapshots`, async t => {
     const { engine, rules, edb } = await basic(t);
     let saved;

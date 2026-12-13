@@ -85,10 +85,19 @@ cascades. Close is idempotent; classes also implement `Symbol.dispose`.
 `enumeratePredicateFacts` returns copies, while `enumerateRaw` returns terms bound
 to their result. A closed or foreign result cannot resolve them.
 
-All batch values are staged before one native append. Conversion, text-capacity
-and fact-capacity failures preserve the prior EDB. Conversion buffers, JavaScript
-objects, returned strings and explanation text still allocate; the complete
-binding is not allocation-free. Explanation workspace is opt-in.
+`addFact` and `addFacts` check the shape of each fact, the supported value types,
+and the EDB's fact and text capacities. All batch values are staged before one
+native append. A failed append preserves the prior EDB.
+
+At `solve`, the selected policy checks predicate membership, declared arity and
+whether each predicate accepts runtime EDB facts. The solve also checks the
+per-predicate fact limit and the session's input, symbol and text limits.
+An input fact index in a solve error is zero-based within the entire EDB.
+A failed solve leaves all buffered facts in place, including the rejected
+fact. Use `clear()` or `reset()` to discard that input before retrying.
+
+Conversion buffers, JavaScript objects, returned strings and explanation text
+still allocate. Explanation workspace is opt-in.
 
 ## Retained input transactions (0.17.0)
 
