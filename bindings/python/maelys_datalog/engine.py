@@ -18,8 +18,8 @@ PRED_QUERY = int(lib.MAELYS_DATALOG_PREDICATE_QUERY)
 PRED_POLICY_FACT = int(lib.MAELYS_DATALOG_PREDICATE_POLICY_FACT)
 _REGISTRY_LOCK = threading.RLock()
 # Successful binding registrations are process-wide, just like the native
-# registry. Remember names only; no duplicate domain metadata is retained.
-_REGISTERED_DOMAIN_NAMES: set[str] = set()
+# registry. Key by the native spelling, independent of str subclass hashing.
+_REGISTERED_DOMAIN_NAMES: set[bytes] = set()
 _INPUTS_TOKEN = object()
 _INT64_MIN = -(1 << 63)
 _INT64_MAX = (1 << 63) - 1
@@ -308,6 +308,7 @@ class Engine:
     ) -> None:
         self._require_open()
         domain_name = ffi.new("char[]", _name(name, "domain name"))
+        domain_key = ffi.string(domain_name)
         if not predicates:
             raise ValueError("at least one predicate is required")
         declarations = ffi.new("maelys_datalog_predicate_t[]", len(predicates))
@@ -336,14 +337,14 @@ class Engine:
         domain.atom_count = len(atom_buffers)
         with _REGISTRY_LOCK:
             status = lib.maelys_datalog_domain_register(domain)
-            if status == lib.MAELYS_DATALOG_STATUS_INVALID_FIELD and name in _REGISTERED_DOMAIN_NAMES:
+            if status == lib.MAELYS_DATALOG_STATUS_INVALID_FIELD and domain_key in _REGISTERED_DOMAIN_NAMES:
                 message = f"Domain {name!r} is already registered with different content"
                 hint = "Reuse the registered declaration or choose a different domain name."
                 raise MaelysDatalogError(int(status), message, hint, diagnostic=Diagnostic(
                     status=int(status), code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED),
                     phase="register", domain=name, message=message, hint=hint))
             _check(status, "register domain")
-            _REGISTERED_DOMAIN_NAMES.add(name)
+            _REGISTERED_DOMAIN_NAMES.add(domain_key)
 
     def load_inline_ruleset(
         self, domain: str, policy_id: str, source: str,

@@ -89,6 +89,23 @@ if __name__ == "__main__":
                     self.assertNotIsInstance(caught.exception, MaelysDatalogError)
                     self.assertIn("RuntimeError", type(session).solve.__doc__ or "")
 
+        def test_unhashable_domain_name(self):
+            class DomainName(str):
+                __hash__ = None
+
+            name = "course_unhashable"
+            declaration = [Predicate.edb("seed", 1)]
+            self.assertIsNone(self.engine.register_domain(DomainName(name), declaration))
+            for spelling in (name, DomainName(name)):
+                with self.assertRaises(MaelysDatalogError) as caught:
+                    self.engine.register_domain(spelling, [Predicate.edb("seed", 2)])
+                error = caught.exception
+                self.assertEqual(error.status, -2)
+                self.assertEqual(error.diagnostic.domain, name)
+                self.assertIn("already registered with different content", error.message)
+                self.assertTrue(error.hint)
+            self.assertIsNone(self.engine.register_domain(name, declaration))
+
         def test_domain_conflict(self):
             self.engine.register_domain("course_conflict", [Predicate.edb("seed", 1)])
             with self.assertRaises(MaelysDatalogError) as caught:
