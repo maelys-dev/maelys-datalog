@@ -89,6 +89,11 @@ int main(void) {
     location("out(X) :- seed(X), A + 1 = B.", "A", 1, 20);
     location("out(X) :- seed(X),\n  X + Z * 2 = A.", "Z", 2, 7);
     location("out(X) :- seed(X), X + 1 = Missing.", "Missing", 1, 28);
+    location("out(1) :- seed(Y)\n  or seed(X),\n  X > 0.", "X", 3, 3);
+    location("out(1) :- seed(X)\n  or seed(Y),\n  X > 0.", "X", 3, 3);
+    location("out(1) :- seed(LongName) or seed(Y),\n"
+             "  seed(Z) or seed(LongName),\n"
+             "  LongName > 0.", "LongName", 3, 3);
     location("bad(G, U) :- group(G), count(U, member(G, U), U).", "U", 1, 8);
     const char *missing = "bad(G, N) :- group(G), count(U, member(G, X), N).";
     location(missing, "U", 1, (size_t)(strchr(missing, 'U') - missing) + 1);

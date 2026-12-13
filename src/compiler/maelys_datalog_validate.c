@@ -4,6 +4,9 @@
 #include "src/core/maelys_datalog_pipeline_testing.h"
 #include <string.h>
 #include <stdio.h>
+_Static_assert(MAELYS_DATALOG_MAX_RULES <= UINT8_MAX + 1u,
+               "unsafe alternative index must fit in the diagnostic");
+
 typedef struct {
     maelys_datalog_internal_ruleset_t *ruleset;
     const char *file_path;
@@ -508,10 +511,14 @@ static void reject_parsed_clause(maelys_datalog_internal_ruleset_t *r,
                                  maelys_datalog_internal_diagnostic_t *diag) {
     if (!origin || !origin->rules[index].end.line) return;
     const maelys_datalog_clause_origin_t *c = &origin->rules[index];
-    if (diag && !(diag->code == MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE && diag->token[0])) {
-        diag->line = c->end.line;
-        diag->column = c->end.column;
-        memcpy(diag->token, ".", 2);
+    if (diag) {
+        if (diag->code == MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE && diag->token[0]) {
+            diag->unsafe_alternative = (uint8_t)(index - c->first_rule);
+        } else {
+            diag->line = c->end.line;
+            diag->column = c->end.column;
+            memcpy(diag->token, ".", 2);
+        }
     }
     memset(r->rules + c->first_rule, 0,
            (r->rule_count - c->first_rule) * sizeof(r->rules[0]));

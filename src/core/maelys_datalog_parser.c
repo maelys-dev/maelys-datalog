@@ -140,6 +140,73 @@ static int token_is_contextual_or(const maelys_datalog_token_t *tok) {
            tok->len == 2u && memcmp(tok->text, "or", 2u) == 0;
 }
 
+typedef struct {
+    size_t depth;
+    maelys_datalog_token_kind_t previous;
+} clause_scan_t;
+
+typedef enum {
+    CLAUSE_NO_SEPARATOR = 0,
+    CLAUSE_NEXT_LITERAL,
+    CLAUSE_NEXT_ALTERNATIVE
+} clause_separator_t;
+
+/* In an already parsed clause, contextual OR follows the closing parenthesis
+ * of a top-level positive atom. A predicate named "or" can start an atom. */
+static clause_separator_t clause_separator(clause_scan_t *scan,
+                                           const maelys_datalog_token_t *token) {
+    clause_separator_t separator = CLAUSE_NO_SEPARATOR;
+    if (scan->depth == 0) {
+        if (token->kind == MAELYS_DATALOG_TOKEN_COMMA)
+            separator = CLAUSE_NEXT_LITERAL;
+        else if (scan->previous == MAELYS_DATALOG_TOKEN_RPAREN &&
+                 token_is_contextual_or(token))
+            separator = CLAUSE_NEXT_ALTERNATIVE;
+    }
+    if (token->kind == MAELYS_DATALOG_TOKEN_LPAREN)
+        ++scan->depth;
+    else if (token->kind == MAELYS_DATALOG_TOKEN_RPAREN && scan->depth)
+        --scan->depth;
+    scan->previous = token->kind;
+    return separator;
+}
+
+/* Expansion enumerates the alternatives of each successive body literal
+ * within every preceding combination. Decode that same order on error. */
+static int select_clause_alternatives(const parser_t *p, size_t branch,
+                                      uint8_t selected[MAELYS_DATALOG_MAX_BODY_LITERALS]) {
+    maelys_datalog_lexer_t lexer = p->lexer;
+    maelys_datalog_token_t token = p->tok;
+    clause_scan_t scan = {0};
+    size_t counts[MAELYS_DATALOG_MAX_BODY_LITERALS];
+    for (size_t i = 0; i < MAELYS_DATALOG_MAX_BODY_LITERALS; ++i)
+        counts[i] = 1;
+    size_t literal = 0;
+    while (token.kind != MAELYS_DATALOG_TOKEN_DOT) {
+        if (token.kind == MAELYS_DATALOG_TOKEN_EOF)
+            return 0;
+        switch (clause_separator(&scan, &token)) {
+        case CLAUSE_NEXT_LITERAL:
+            if (++literal == MAELYS_DATALOG_MAX_BODY_LITERALS)
+                return 0;
+            break;
+        case CLAUSE_NEXT_ALTERNATIVE:
+            ++counts[literal];
+            break;
+        case CLAUSE_NO_SEPARATOR:
+            break;
+        }
+        if (maelys_datalog_lexer_next(&lexer, &token) != MAELYS_OK)
+            return 0;
+    }
+    for (size_t i = literal + 1u; i > 0;) {
+        --i;
+        selected[i] = (uint8_t)(branch % counts[i]);
+        branch /= counts[i];
+    }
+    return branch == 0;
+}
+
 /* Refine only failed validation: reuse the parser's bounded name/slot machinery
  * and a borrowed source view, including names omitted by the display pool. No
  * source positions or second name table are retained in a compiled program. */
@@ -157,14 +224,31 @@ void maelys_datalog_refine_unsafe_location(
             (p.tok.line == diag->line && p.tok.column < diag->column)))
         if (next(&p))
             return;
+    uint8_t selected[MAELYS_DATALOG_MAX_BODY_LITERALS] = {0};
+    if (!select_clause_alternatives(&p, diag->unsafe_alternative, selected))
+        return;
     reserve_letter_variables(&p);
+    clause_scan_t scan = {0};
+    size_t literal = 0, alternative = 0;
     while (p.tok.kind != MAELYS_DATALOG_TOKEN_EOF &&
            p.tok.kind != MAELYS_DATALOG_TOKEN_DOT) {
+        switch (clause_separator(&scan, &p.tok)) {
+        case CLAUSE_NEXT_LITERAL:
+            ++literal;
+            alternative = 0;
+            break;
+        case CLAUSE_NEXT_ALTERNATIVE:
+            ++alternative;
+            break;
+        case CLAUSE_NO_SEPARATOR:
+            break;
+        }
+        /* Assign slots across the entire clause, even for skipped alternatives. */
         unsigned variable = UINT32_MAX;
         if (p.tok.kind == MAELYS_DATALOG_TOKEN_VARIABLE &&
             named_variable(&p, &variable))
             return;
-        if (variable == diag->term_index) {
+        if (variable == diag->term_index && alternative == selected[literal]) {
             diag->line = p.tok.line;
             diag->column = p.tok.column;
             snprintf(diag->token, sizeof(diag->token), "%.*s",

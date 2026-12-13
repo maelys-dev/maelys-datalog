@@ -5,9 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
-_Static_assert(offsetof(maelys_datalog_internal_diagnostic_t, limit_kind) + 1u <=
+_Static_assert(offsetof(maelys_datalog_internal_diagnostic_t, unsafe_alternative) + 1u <=
                offsetof(maelys_datalog_internal_diagnostic_t, line),
-               "bound identity occupies the pre-existing alignment gap");
+               "diagnostic metadata fits the pre-existing alignment gap");
 _Static_assert(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED <= UINT8_MAX,
                "compact bound identity must fit");
 

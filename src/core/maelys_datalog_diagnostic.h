@@ -33,6 +33,7 @@ typedef struct {
     char phase[32];
     char file[256];
     uint8_t limit_kind; /* maelys_datalog_limit_t; occupies alignment padding. */
+    uint8_t unsafe_alternative; /* Expanded rule index within its clause; uses padding. */
     size_t line;
     size_t column;
     char predicate[96];
