@@ -31,17 +31,26 @@ jobs:
           export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
           mkdir "$RUNNER_TEMP/seed"
           cp "$seed" "$RUNNER_TEMP/seed/"
+          map_size=$(AFL_DUMP_MAP_SIZE=1 build/afl/fuzz_parse_ruleset_afl </dev/null)
+          echo "Target map size: $map_size"
+          old_core_pattern=$(sysctl -n kernel.core_pattern)
+          trap 'sudo sysctl -w "kernel.core_pattern=$old_core_pattern" >/dev/null' EXIT
+          sudo sysctl -w kernel.core_pattern=core
           set +e
           build/afl/fuzz_parse_ruleset_afl <"$seed" >"$RUNNER_TEMP/direct.stdout" 2>"$RUNNER_TEMP/direct.stderr"
           direct_status=$?
-          AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/maps" -- build/afl/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/fork.stdout" 2>"$RUNNER_TEMP/fork.stderr"
+          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/maps" -- build/afl/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/fork.stdout" 2>"$RUNNER_TEMP/fork.stderr"
           fork_status=$?
+          AFL_EXIT_ON_SEED_ISSUES=1 AFL_DEBUG_CHILD=1 AFL_SKIP_CPUFREQ=1 AFL_NO_UI=1 afl-fuzz -m none -t 1000 -V 1 -x tests/fuzz/datalog.dict -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/fuzz" -- build/afl/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/fuzz.stdout" 2>"$RUNNER_TEMP/fuzz.stderr"
+          fuzz_status=$?
           set -e
           wc -c "$RUNNER_TEMP/direct.stderr" "$RUNNER_TEMP/fork.stderr"
           echo "Direct status: $direct_status"
           cat "$RUNNER_TEMP/direct.stderr"
           echo "Forkserver status: $fork_status"
           cat "$RUNNER_TEMP/fork.stdout" "$RUNNER_TEMP/fork.stderr"
+          echo "AFL fuzz status: $fuzz_status"
+          cat "$RUNNER_TEMP/fuzz.stdout" "$RUNNER_TEMP/fuzz.stderr"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -49,4 +58,5 @@ jobs:
           path: |
             ${{ runner.temp }}/direct.std*
             ${{ runner.temp }}/fork.std*
+            ${{ runner.temp }}/fuzz.std*
           retention-days: 3
