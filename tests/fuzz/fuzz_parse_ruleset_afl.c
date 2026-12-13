@@ -72,7 +72,11 @@ static const maelys_datalog_predicate_t FUZZ_PREDS[] = {
 
 #define FUZZ_PRED_COUNT (sizeof(FUZZ_PREDS) / sizeof(FUZZ_PREDS[0]))
 
-int main(int argc, char **argv) {
+/* Clang -O1 can fold the AFL++ loop's coverage guards into an indexed load
+ * past __sancov_guards when ASan is enabled (observed on Linux/AFL++ 4.33c).
+ * Keep engine code optimized, but compile this harness entry point without
+ * that folding so a second persistent iteration reads a valid guard. */
+__attribute__((optnone)) int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
 
