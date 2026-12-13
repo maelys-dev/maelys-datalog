@@ -99,13 +99,13 @@ select the zero-based policy index for this check. An empty or multi-policy
 set without an explicit index defers the vocabulary check to solve.
 
 Handle vocabulary errors around append as well as solve. An append vocabulary
-error gives a zero-based index within the submitted batch. The whole rejected
-batch stays out of the buffer, earlier facts remain, and a mutable EDB accepts
-a corrected batch directly. Solve checks the complete buffer against its own
-selected policy, which can differ from the append policy, and enforces solve
-limits. An indexed solve input error refers to the entire buffer. A failed solve
-preserves the buffered facts. Use `clear()` on a mutable EDB or `reset()` to
-clear an EDB frozen by an earlier successful solve.
+error gives a zero-based index within the submitted batch. The hint confirms
+that no facts from that batch were appended. Earlier facts remain in the buffer
+and a mutable EDB accepts a corrected batch directly. Solve checks the entire
+buffer against its own policy, which can differ from the append policy, and
+enforces solve limits. An indexed solve input error refers to the entire
+buffer. A failed solve preserves the buffered facts. Use `clear()` on a mutable
+EDB or `reset()` to clear an EDB frozen by an earlier successful solve.
 
 ## Retained input transactions (0.17.0)
 

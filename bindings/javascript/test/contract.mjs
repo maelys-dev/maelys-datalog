@@ -91,6 +91,7 @@ for (const runtime of runtimes) {
     ]) {
       const check = index => error => {
         assert.match(error.message, /^addFacts:/);
+        assert.match(error.diagnostic.hint, /^No facts were appended\./);
         assert.match(error.diagnostic.message, new RegExp(`at index ${index}:.*${reason}`));
         return status(expected)(error);
       };

@@ -56,30 +56,49 @@ int main(void) {
     CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, repeated + 3, 1, &early)
           == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
 
+    const char *append_hint =
+        "No facts were appended. Batch fact/term indices are zero-based; correct the batch and retry.";
+    CHECK(!strcmp(early.hint, append_hint));
+    repeated[3].predicate = seed_a;
+    repeated[3].arity = MAELYS_DATALOG_PUBLIC_MAX_TERMS + 1u;
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, repeated + 3, 1, &early)
+          == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+    CHECK(!strcmp(early.hint, append_hint));
+
     const struct {
         const char *predicate;
         size_t arity;
         maelys_datalog_status_t status;
-        const char *reason;
+        const char *message;
     } cases[] = {
-        {"missing", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD, "unknown predicate"},
-        {"seed", 0, MAELYS_DATALOG_STATUS_INVALID_FIELD, "expects 1 arguments"},
-        {"fixed", 1, MAELYS_DATALOG_STATUS_FORBIDDEN, "policy-fact predicate"},
-        {"out", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD, "not an EDB predicate"},
+        {"missing", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD,
+         "Invalid fact at index 1: unknown predicate missing/1."},
+        {"seed", 0, MAELYS_DATALOG_STATUS_INVALID_FIELD,
+         "Invalid fact at index 1: seed expects 1 arguments, received 0."},
+        {"fixed", 1, MAELYS_DATALOG_STATUS_FORBIDDEN,
+         "Invalid fact at index 1: fixed is a policy-fact predicate; runtime input is forbidden."},
+        {"out", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD,
+         "Invalid fact at index 1: out is not an EDB predicate."},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         facts[1].predicate = cases[i].predicate;
         facts[1].arity = cases[i].arity;
         CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, facts, 2, &early)
               == cases[i].status);
-        CHECK(strstr(early.message, "Invalid fact at index 1:") && strstr(early.message, cases[i].reason));
+        CHECK(!strcmp(early.hint, append_hint));
         CHECK(!maelys_datalog_input_edb_add_facts(edb, facts, 2, NULL));
         maelys_datalog_result_t *result = NULL;
         CHECK(maelys_datalog_session_solve_edb(session, edb, &result, &late) == cases[i].status);
         CHECK(!result && early.status == late.status && early.code == late.code);
         CHECK(early.source == late.source && early.present == late.present);
         CHECK(!strcmp(early.phase, late.phase) && !strcmp(early.message, late.message));
-        CHECK(!strcmp(early.hint, late.hint));
+        /* Pin the original solve payload independently of validation. Bytes
+         * past each terminating NUL are unspecified by the diagnostic ABI. */
+        CHECK(late.source == MAELYS_DATALOG_DIAGNOSTIC_SOLVE && late.present == 0);
+        CHECK(late.code == MAELYS_DATALOG_DIAG_OPERATION_REJECTED && late.status == cases[i].status);
+        CHECK(!strcmp(late.phase, "input") && !strcmp(late.message, cases[i].message));
+        CHECK(!strcmp(late.hint, "Fact and term indices are zero-based. "
+                                "Correct the batch and retry; no result was published."));
         size_t count = 0;
         CHECK(!maelys_datalog_input_edb_count(edb, &count) && count == 2);
         CHECK(!maelys_datalog_input_edb_clear(edb));
@@ -87,6 +106,6 @@ int main(void) {
     CHECK(!maelys_datalog_input_edb_free(edb));
     CHECK(!maelys_datalog_session_free(session));
     CHECK(!maelys_datalog_policy_free(policy));
-    puts("input validation and solve diagnostics agree; C append stays policy-independent");
+    puts("validation and solve share messages with distinct hints; C append stays policy-independent");
     return 0;
 }
