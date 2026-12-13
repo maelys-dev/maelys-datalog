@@ -1,0 +1,50 @@
+name: AFL++ single existing seed diagnostic
+on:
+  push:
+    branches: [ci/afl-single-seed-diagnostic]
+permissions:
+  contents: read
+jobs:
+  seed:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runner packages
+        run: |
+          sudo apt-get update || echo "::warning::apt-get update reported errors"
+          sudo apt-get install -y afl++
+          dpkg-query -W afl++ clang
+          uname -a
+          ulimit -s
+      - name: Capture target stderr for one existing seed
+        run: |
+          source_tree=057b2bb5befe460c80785cf6552d71b12ccaad14
+          mkdir "$RUNNER_TEMP/original"
+          git archive "$source_tree" | tar -x -C "$RUNNER_TEMP/original"
+          cd "$RUNNER_TEMP/original"
+          make -f Makefile.afl afl-build
+          seed=tests/corpus/boundary/max_body_literals_at_limit.dl
+          sha256sum "$seed" build/afl/fuzz_parse_ruleset_afl
+          export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1:symbolize=0
+          export UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+          mkdir "$RUNNER_TEMP/seed"
+          cp "$seed" "$RUNNER_TEMP/seed/"
+          set +e
+          build/afl/fuzz_parse_ruleset_afl <"$seed" >"$RUNNER_TEMP/direct.stdout" 2>"$RUNNER_TEMP/direct.stderr"
+          direct_status=$?
+          AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/maps" -- build/afl/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/fork.stdout" 2>"$RUNNER_TEMP/fork.stderr"
+          fork_status=$?
+          set -e
+          wc -c "$RUNNER_TEMP/direct.stderr" "$RUNNER_TEMP/fork.stderr"
+          echo "Direct status: $direct_status"
+          cat "$RUNNER_TEMP/direct.stderr"
+          echo "Forkserver status: $fork_status"
+          cat "$RUNNER_TEMP/fork.stdout" "$RUNNER_TEMP/fork.stderr"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: one-seed-target-output
+          path: |
+            ${{ runner.temp }}/direct.std*
+            ${{ runner.temp }}/fork.std*
+          retention-days: 3
