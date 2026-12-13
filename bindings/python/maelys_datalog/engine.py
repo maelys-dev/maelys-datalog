@@ -191,12 +191,14 @@ class Diagnostic:
 
 class MaelysDatalogError(RuntimeError):
     def __init__(self, code: int, message: str, hint: str = "",
-                 *, diagnostic: Diagnostic | None = None) -> None:
+                 *, diagnostic: Diagnostic | None = None,
+                 operation: str | None = None) -> None:
         self.code = code
         self.status = code
         self.message = message
         self.hint = hint
         self.diagnostic = diagnostic or Diagnostic()
+        self.operation = operation
         super().__init__(f"{message} ({code})" + (f": {hint}" if hint else ""))
 
 
@@ -216,7 +218,7 @@ def _check(status: int, step: str, diagnostic=None) -> None:
         int(status), ("unknown query symbol: " + detail.message
                       if detail.phase == "explanation" and status == lib.MAELYS_DATALOG_STATUS_NOT_FOUND
                       else detail.message or f"{step}: {_text(lib.maelys_datalog_status_name(status))}"),
-        detail.hint, diagnostic=detail,
+        detail.hint, diagnostic=detail, operation=step,
     )
 
 
@@ -477,9 +479,11 @@ class Ruleset:
         _check(lib.maelys_datalog_policy_fingerprint(self._policy, out), "policy fingerprint")
         return _text(out)
 
-    def edb(self, *, fact_capacity: int | None = None, text_capacity: int | None = None) -> Edb:
+    def edb(self, *, fact_capacity: int | None = None, text_capacity: int | None = None,
+            policy_index: int | None = None) -> Edb:
         self._require_open()
-        return Edb(self, fact_capacity=fact_capacity, text_capacity=text_capacity)
+        return Edb(self, fact_capacity=fact_capacity, text_capacity=text_capacity,
+                   policy_index=policy_index)
 
     def prepare(self, policy_index: int = 0, *, required_capabilities: int = 0,
                 work_limit: int = 0, explanations: ExplanationKind | int = 0,
@@ -852,12 +856,21 @@ class SessionInputs:
 
 
 class Edb:
-    """Owned native input buffer. Domain validation remains a solve operation."""
+    """Owned native input buffer with optional policy validation at append."""
 
     def __init__(self, ruleset: Ruleset, *, fact_capacity: int | None = None,
-                 text_capacity: int | None = None) -> None:
+                 text_capacity: int | None = None, policy_index: int | None = None) -> None:
         ruleset._require_open()
         self._ruleset = ruleset
+        if policy_index is not None and (
+                isinstance(policy_index, bool) or not isinstance(policy_index, int)):
+            raise TypeError("policy_index must be an int")
+        count = ruleset.policy_count
+        if policy_index is None:
+            policy_index = 0 if count == 1 else None
+        elif not 0 <= policy_index < count:
+            raise IndexError("policy_index outside the loaded policy set")
+        self._policy_index = policy_index
         limits = ruleset._engine.limits
         if fact_capacity is None:
             fact_capacity = limits.max_edb_facts
@@ -900,19 +913,8 @@ class Edb:
             raise RuntimeError("EDB is closed for mutation")
 
     def add_fact(self, predicate: str, terms: Sequence[object]) -> None:
-        """Copy one fact into C-owned storage; domain checks occur at solve."""
-        self._require_mutable()
-        name = _name(predicate, "predicate")
-        normalized = _terms(terms)
-        native = ffi.new("maelys_datalog_value_t[]", len(normalized)) if normalized else ffi.NULL
-        keepers: list[object] = []
-        for index, value in enumerate(normalized):
-            _fill_value(native[index], value, keepers)
-        self._require_mutable()
-        diagnostic = ffi.new("maelys_datalog_diagnostic_t *")
-        lib.maelys_datalog_diagnostic_init(diagnostic, ffi.sizeof("maelys_datalog_diagnostic_t"))
-        _check(lib.maelys_datalog_input_edb_add_fact(
-            self._edb, name, native, len(normalized), diagnostic), "add input fact", diagnostic)
+        """Copy one fact into C-owned storage using the batch checks."""
+        self._append(((predicate, terms),), "add_fact")
 
     def add_facts(self, facts: Iterable[tuple[str, Sequence[object]]]) -> None:
         """Buffer an iterable atomically: validation/iteration failure adds nothing.
@@ -922,6 +924,9 @@ class Edb:
         Remaining native capacity is checked atomically at append.
         After success only the native EDB retains the input values.
         """
+        self._append(facts, "add_facts")
+
+    def _append(self, facts: Iterable[tuple[str, Sequence[object]]], operation: str) -> None:
         self._require_mutable()
         staged: list[tuple[str, tuple[object, ...]]] = []
         for item in facts:
@@ -929,7 +934,8 @@ class Edb:
                 raise MaelysDatalogError(
                     int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE),
                     "Input batch exceeds the EDB fact limit (before deduplication)",
-                    "No facts from this batch were appended; reduce the batch and retry.")
+                    "No facts from this batch were appended; reduce the batch and retry.",
+                    operation=operation)
             if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
                 raise TypeError("each fact must be a (predicate, terms) pair")
             predicate, terms = item
@@ -949,8 +955,12 @@ class Edb:
         self._require_mutable()
         diagnostic = ffi.new("maelys_datalog_diagnostic_t *")
         lib.maelys_datalog_diagnostic_init(diagnostic, ffi.sizeof("maelys_datalog_diagnostic_t"))
+        if staged and self._policy_index is not None:
+            _check(lib.maelys_datalog_policy_validate_input_facts(
+                self._ruleset._policy, self._policy_index, native, len(staged), diagnostic),
+                operation, diagnostic)
         _check(lib.maelys_datalog_input_edb_add_facts(
-            self._edb, native, len(staged), diagnostic), "add input batch", diagnostic)
+            self._edb, native, len(staged), diagnostic), operation, diagnostic)
 
     def clear(self) -> None:
         """Clear an unsolved buffer, for example after a domain-validation error."""

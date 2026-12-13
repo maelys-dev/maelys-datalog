@@ -252,11 +252,13 @@ class Ruleset {
   constructor(token, engine, id) { initialize(this, token, 'Ruleset', engine, id, 1); }
   get policyCount() { const s = live(this, 'Ruleset'); return invoke(s.engine, 'policyCount', 7, [s.id]).words[0]; }
   get fingerprint() { const s = live(this, 'Ruleset'); return invoke(s.engine, 'fingerprint', 11, [1, s.id]).text; }
-  edb({ factCapacity, textCapacity } = {}) {
+  edb({ factCapacity, textCapacity, policyIndex } = {}) {
     const s = live(this, 'Ruleset'), limits = s.engine.limits;
     const capacity = factCapacity === undefined ? limits.maxEdbFacts : u32(factCapacity, 'factCapacity');
     const text = textCapacity === undefined ? limits.inputEdbTextBytes : u32(textCapacity, 'textCapacity');
-    const id = invoke(s.engine, 'edb', 8, [s.id, capacity, text]).words[0];
+    const words = [s.id, capacity, text];
+    if (policyIndex !== undefined) words.push(u32(policyIndex, 'policyIndex'));
+    const id = invoke(s.engine, 'edb', 8, words).words[0];
     const edb = new Edb(secret, this, id); states.get(edb).capacity = capacity; return edb;
   }
   prepare({ policyIndex = 0, requiredCapabilities = 0n, workLimit = 0n, explanations = 0, capacities = {} } = {}) {

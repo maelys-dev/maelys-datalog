@@ -349,35 +349,46 @@ maelys_result_t maelys_datalog_prepared_session_solve(
         session, facts, fact_count, out_result, NULL);
 }
 
-static void explain_fact_rejection(
-    const maelys_datalog_internal_prepared_session_t *session,
+maelys_result_t maelys_datalog_check_input_predicate(
+    const maelys_datalog_predicate_registry_t *registry,
     const maelys_datalog_fact_t *fact, size_t index,
-    char *message, size_t message_capacity, maelys_datalog_diagnostic_t *diagnostic) {
-    maelys_datalog_predicate_id_t pid;
-    const maelys_datalog_predicate_registry_t *registry = &session->prepared->registry;
-    if (!maelys_datalog_predicate_registry_find(registry, fact->predicate, fact->arity, &pid)) {
+    maelys_datalog_predicate_id_t *pid, char *message, size_t message_capacity) {
+    *pid = MAELYS_DATALOG_MAX_PREDICATES;
+    maelys_result_t rc = maelys_datalog_resolve_edb_predicate(
+        registry, fact->predicate, fact->arity, pid);
+    if (rc == MAELYS_OK) return rc;
+    if (*pid == MAELYS_DATALOG_MAX_PREDICATES) {
         for (size_t i = 0u; i < registry->count; ++i) {
             if (strcmp(registry->defs[i].name, fact->predicate) == 0) {
                 input_message(message, message_capacity,
                               "Invalid fact at index %zu: %.63s expects %zu arguments, received %zu.",
                               index, fact->predicate, registry->defs[i].arity, fact->arity);
-                return;
+                return rc;
             }
         }
         input_message(message, message_capacity,
                       "Invalid fact at index %zu: unknown predicate %.63s/%zu.",
                       index, fact->predicate, fact->arity);
-        return;
-    }
-    const maelys_datalog_predicate_entry_t *def = maelys_datalog_predicate_registry_get(registry, pid);
-    if (def->kind_flags & MAELYS_DATALOG_PRED_KIND_POLICY_FACT) {
+    } else if (rc == MAELYS_ERR_FORBIDDEN) {
         input_message(message, message_capacity,
                       "Invalid fact at index %zu: %.63s is a policy-fact predicate; runtime input is forbidden.",
                       index, fact->predicate);
-    } else if (!(def->kind_flags & MAELYS_DATALOG_PRED_KIND_EDB)) {
+    } else {
         input_message(message, message_capacity,
                       "Invalid fact at index %zu: %.63s is not an EDB predicate.", index, fact->predicate);
-    } else if (session->edb.fact_count >= MAELYS_DATALOG_MAX_EDB_FACTS) {
+    }
+    return rc;
+}
+
+static void explain_fact_rejection(
+    const maelys_datalog_internal_prepared_session_t *session,
+    const maelys_datalog_fact_t *fact, size_t index,
+    char *message, size_t message_capacity, maelys_datalog_diagnostic_t *diagnostic) {
+    maelys_datalog_predicate_id_t pid;
+    if (maelys_datalog_check_input_predicate(&session->prepared->registry, fact,
+                                           index, &pid, message, message_capacity))
+        return;
+    if (session->edb.fact_count >= MAELYS_DATALOG_MAX_EDB_FACTS) {
         if (diagnostic) {
             diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY;
             diagnostic->limit_kind = MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS;

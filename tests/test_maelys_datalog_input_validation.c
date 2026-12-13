@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include <maelys/datalog.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) { \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; \
+} } while (0)
+
+int main(void) {
+    const maelys_datalog_predicate_t declarations[] = {
+        MAELYS_DATALOG_EDB("seed", 1), {"fixed", 1, MAELYS_DATALOG_PREDICATE_POLICY_FACT},
+        MAELYS_DATALOG_IDB_QUERY("out", 1),
+    };
+    const maelys_datalog_domain_t domain = {"input_validation", declarations, 3, NULL, 0};
+    CHECK(maelys_datalog_domain_register(&domain) == MAELYS_DATALOG_STATUS_OK);
+    const char *source = "fixed(1). out(X) :- seed(X).";
+    maelys_datalog_policy_t *policy = NULL;
+    CHECK(!maelys_datalog_policy_load_inline(domain.name, "p", source,
+                                            strlen(source), &policy, NULL));
+    maelys_datalog_session_t *session = NULL;
+    CHECK(!maelys_datalog_session_create(policy, 0, &session));
+    maelys_datalog_input_edb_t *edb = NULL;
+    CHECK(!maelys_datalog_input_edb_create(&edb));
+    maelys_datalog_fact_t facts[] = {
+        {.predicate = "seed", .arity = 1,
+         .terms = {{.kind = MAELYS_DATALOG_VALUE_INTEGER, .as.integer = 1}}},
+        {.predicate = "seed", .arity = 1,
+         .terms = {{.kind = MAELYS_DATALOG_VALUE_INTEGER, .as.integer = 2}}},
+    };
+    maelys_datalog_diagnostic_t early = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    maelys_datalog_diagnostic_t late = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    CHECK(!maelys_datalog_policy_validate_input_facts(policy, 0, NULL, 0, &early));
+    CHECK(!maelys_datalog_policy_validate_input_facts(policy, 0, facts, 2, &early));
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 1, facts, 2, &early)
+          == MAELYS_DATALOG_STATUS_NOT_FOUND);
+    CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, NULL, 1, &early)
+          == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+    const struct {
+        const char *predicate;
+        size_t arity;
+        maelys_datalog_status_t status;
+        const char *reason;
+    } cases[] = {
+        {"missing", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD, "unknown predicate"},
+        {"seed", 0, MAELYS_DATALOG_STATUS_INVALID_FIELD, "expects 1 arguments"},
+        {"fixed", 1, MAELYS_DATALOG_STATUS_FORBIDDEN, "policy-fact predicate"},
+        {"out", 1, MAELYS_DATALOG_STATUS_INVALID_FIELD, "not an EDB predicate"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        facts[1].predicate = cases[i].predicate;
+        facts[1].arity = cases[i].arity;
+        CHECK(maelys_datalog_policy_validate_input_facts(policy, 0, facts, 2, &early)
+              == cases[i].status);
+        CHECK(strstr(early.message, "Invalid fact at index 1:") && strstr(early.message, cases[i].reason));
+        CHECK(!maelys_datalog_input_edb_add_facts(edb, facts, 2, NULL));
+        maelys_datalog_result_t *result = NULL;
+        CHECK(maelys_datalog_session_solve_edb(session, edb, &result, &late) == cases[i].status);
+        CHECK(!result && early.status == late.status && early.code == late.code);
+        CHECK(early.source == late.source && early.present == late.present);
+        CHECK(!strcmp(early.phase, late.phase) && !strcmp(early.message, late.message));
+        CHECK(!strcmp(early.hint, late.hint));
+        size_t count = 0;
+        CHECK(!maelys_datalog_input_edb_count(edb, &count) && count == 2);
+        CHECK(!maelys_datalog_input_edb_clear(edb));
+    }
+    CHECK(!maelys_datalog_input_edb_free(edb));
+    CHECK(!maelys_datalog_session_free(session));
+    CHECK(!maelys_datalog_policy_free(policy));
+    puts("input validation and solve diagnostics agree; C append stays policy-independent");
+    return 0;
+}

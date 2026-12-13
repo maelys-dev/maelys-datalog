@@ -90,6 +90,15 @@ and fact-capacity failures preserve the prior EDB. Conversion buffers, JavaScrip
 objects, returned strings and explanation text still allocate; the complete
 binding is not allocation-free. Explanation workspace is opt-in.
 
+An EDB for a ruleset with one enabled policy validates runtime predicate
+names, declared arities and EDB eligibility at append. For a ruleset with
+several policies, pass `rules.edb({ policyIndex: i })` to use policy `i`
+for append validation. An empty or multi-policy set without an explicit
+index defers vocabulary checks to solve. An invalid append preserves all
+previous facts. Its diagnostic index is zero-based within that append batch.
+The solve still validates against its own selected policy and enforces its
+capacity limits.
+
 ## Retained input transactions (0.17.0)
 
 Node and WASM expose the same `SessionInputs` and immutable `InputBase`:

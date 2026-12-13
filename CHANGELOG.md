@@ -7,6 +7,14 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+
+- JavaScript and Python reject undeclared predicates, mismatched arities,
+  and non-EDB predicates when facts are added to a buffer with a selected
+  policy. The sole enabled policy is selected implicitly. For multi-policy
+  sets, select the policy when creating the buffer to enable early rejection.
+  Buffered facts stay intact when a batch is rejected.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added

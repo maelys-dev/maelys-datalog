@@ -27,6 +27,7 @@ enum { POLICY = 1, EDB, SESSION, RESULT, INPUTS };
 typedef struct handle {
     struct handle *next;
     uint32_t id, parent, kind, result_id;
+    uint32_t input_policy_index;
     int frozen;
     union { maelys_datalog_policy_t *policy; maelys_datalog_input_edb_t *edb;
             maelys_datalog_session_t *session; } p;
@@ -322,9 +323,13 @@ static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32
         return OK;
     }
     case 8: {
-        REQUIRE(n == 3); HANDLE(policy, w[0], POLICY); (void)policy;
+        REQUIRE(n == 3 || n == 4); HANDLE(policy, w[0], POLICY);
+        size_t count;
+        TRY(maelys_datalog_policy_count(policy->p.policy, &count));
+        if (n == 4 && w[3] >= count) return MAELYS_DATALOG_STATUS_NOT_FOUND;
         handle *h = reserve(c, EDB, w[0]);
         if (!h) return INTERNAL;
+        h->input_policy_index = n == 4 ? w[3] : count == 1 ? 0u : UINT32_MAX;
         int rc = maelys_datalog_input_edb_create_with_capacity(w[1], w[2], &h->p.edb);
         if (rc) { free(h); return rc; }
         commit(c, h); return OK;
@@ -374,6 +379,11 @@ static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32
         REQUIRE(n >= 2); HANDLE(h, w[0], EDB);
         if (h->frozen) return CLOSED;
         TRY(decode(c, w + 2, n - 2, w[1], text, bytes));
+        if (h->input_policy_index != UINT32_MAX) {
+            HANDLE(policy, h->parent, POLICY);
+            TRY(maelys_datalog_policy_validate_input_facts(
+                policy->p.policy, h->input_policy_index, c->scratch, w[1], &c->diagnostic));
+        }
         return maelys_datalog_input_edb_add_facts(h->p.edb, c->scratch, w[1], &c->diagnostic);
     }
     case 14: {

@@ -71,9 +71,9 @@ class PredicateBuildersTest(unittest.TestCase):
                 with self.assertRaises(MaelysDatalogError):
                     result.contains_fact("fixed", ["alice"])
             bad = rules.edb()
-            bad.add_fact("trusted", ["alice"])
             with self.assertRaises(MaelysDatalogError):
-                rules.solve(bad)
+                bad.add_fact("trusted", ["alice"])
+            self.assertEqual(len(bad), 0)
 
     def test_register_solve_and_query(self):
         with Engine() as engine:

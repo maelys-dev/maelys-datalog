@@ -404,6 +404,15 @@ are unchanged. No private header is required.
 
 ### Fixed input-storage budgets
 
+With one enabled policy, `rules.edb()` validates runtime predicate names,
+declared arities and EDB eligibility at append. Pass `policy_index=i` to
+select an enabled policy for append validation in a multi-policy ruleset.
+Omitting the index on an empty or multi-policy set defers vocabulary checks
+to solve. An invalid append leaves earlier facts in place and reports the
+zero-based index within the supplied batch. On an append error, the
+`MaelysDatalogError.operation` identifies `add_fact` or `add_facts`.
+Solve still validates against its selected policy and enforces its capacities.
+
 The native input buffer does not allocate while appending or clearing facts.
 Its facts and copied strings share one fixed-capacity allocation made when
 `ruleset.edb()` constructs it. Specify smaller budgets when known:
