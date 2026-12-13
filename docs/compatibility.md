@@ -184,6 +184,7 @@ and providers for each supported ABI, capability rejection, storage boundaries,
 borrowed lifetimes, typed results and diagnostics. Language/binding parity and
 release performance review remain separate evidence. Internal byte-size or
 instruction improvements do not replace those checks.
+
 ## Input failure diagnostics and Python identities
 
 `INPUT_EDB_TEXT_BYTES` is a public build limit, separate from
@@ -203,8 +204,13 @@ prevents `Session.solve` reuse with a binding `RuntimeError`.
 The loaded-set fingerprint includes policy identities, domain names, authority
 hashes and the query whitelist. A selected standard policy's authority hash is
 its source SHA-256; it excludes the whitelist and domain contents. Extended
-compilation can include module/domain semantics in authority. Execution identity
-includes the compiled program/domain/query surface, backend semantics, required
-capabilities, work limit and size profile. None is a hash of request inputs or
-result facts. Python property docstrings describe these distinctions; values
-are unchanged.
+compilation can include module/domain semantics in authority.
+
+Execution identity includes the compiled program, domain vocabulary, admitted
+queries, backend name and semantic ID, required capabilities, work limit and
+size profile. When applicable it also includes configured session capacities
+for input facts, derived facts, symbols and text, the memory mode and required
+resource features, the elastic allocation cap, and the ABI 7 input delivery
+contract. Attaching retained inputs also incorporates their fact, addition and
+removal capacities and fixed symbol vocabulary. Request facts and result values
+are outside the execution fingerprint.

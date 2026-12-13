@@ -660,9 +660,15 @@ class Session:
 
     @property
     def execution_fingerprint(self) -> str:
-        """Execution identity: compiled program/domain vocabulary and query
-        surface, backend name/semantic ID, required capabilities, work limit
-        and size profile. It excludes request facts and result values.
+        """Hash of the compiled program, domain vocabulary, admitted queries,
+        backend name and semantic ID, required capabilities, work limit and
+        size profile. It also covers configured session capacities and
+        resource options when applicable.
+
+        When retained inputs are attached, their fact, addition and removal
+        capacities and fixed symbol vocabulary also enter the hash. The
+        fingerprint is independent of the facts supplied by a request and
+        the values in its result.
         """
         self._require_open()
         out = ffi.new("char[65]")
@@ -1068,10 +1074,9 @@ class SolveResult:
 
     @property
     def execution_fingerprint(self) -> str:
-        """Prepared execution identity; see Session.execution_fingerprint.
-
-        Covers compiled domain/query semantics and backend configuration,
-        not this request's facts or derived result values.
+        """Execution identity of the session, including applicable resource
+        and retained input configuration. See Session.execution_fingerprint
+        for the full description.
         """
         self._require_open()
         return self._session.execution_fingerprint
