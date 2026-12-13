@@ -55,6 +55,16 @@ jobs:
           cat "$RUNNER_TEMP/fork.stdout" "$RUNNER_TEMP/fork.stderr"
           echo "AFL fuzz status: $fuzz_status"
           cat "$RUNNER_TEMP/fuzz.stdout" "$RUNNER_TEMP/fuzz.stderr"
+          # Keep engine optimization intact; disable optimization only for the
+          # AFL loop in this throwaway harness source copy.
+          sed -i 's/^int main(/__attribute__((optnone)) int main(/' tests/fuzz/fuzz_parse_ruleset_afl.c
+          make -f Makefile.afl afl-build BUILD=build/afl-harness-optnone
+          set +e
+          AFL_MAP_SIZE="$map_size" AFL_DEBUG_CHILD=1 afl-showmap -m none -t 1000 -i "$RUNNER_TEMP/seed" -o "$RUNNER_TEMP/optnone-maps" -- build/afl-harness-optnone/fuzz_parse_ruleset_afl >"$RUNNER_TEMP/optnone.stdout" 2>"$RUNNER_TEMP/optnone.stderr"
+          optnone_status=$?
+          set -e
+          echo "Unoptimized harness forkserver status: $optnone_status"
+          cat "$RUNNER_TEMP/optnone.stdout" "$RUNNER_TEMP/optnone.stderr"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -63,4 +73,5 @@ jobs:
             ${{ runner.temp }}/direct.std*
             ${{ runner.temp }}/fork.std*
             ${{ runner.temp }}/fuzz.std*
+            ${{ runner.temp }}/optnone.std*
           retention-days: 3
