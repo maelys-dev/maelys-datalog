@@ -256,15 +256,18 @@ for (const runtime of runtimes) {
     });
   });
   test(`${runtime}: solve reports an index in the entire input EDB`, async t => {
-    const { rules, edb } = await basic(t);
-    edb.addFact('seed', ['first']);
-    edb.addFacts([f('seed', 'second'), f('missing', 'third')]);
+    const { engine, rules, edb } = await basic(t);
+    const limit = engine.limits.maxFactsPerPred;
+    edb.addFact('seed', [0]);
+    edb.addFacts(Array.from({ length: limit }, (_, i) => f('seed', i + 1)));
     const before = edb.usage;
+    assert.equal(before.facts, limit + 1);
     const checkError = error => {
       assert.equal(error.diagnostic.phase, 'input');
-      assert.equal(error.diagnostic.message, 'Invalid fact at index 2: unknown predicate missing/1.');
+      assert.equal(error.diagnostic.message,
+        `Invalid fact at index ${limit} (seed): per-predicate fact limit ${limit} reached.`);
       assert.match(error.message, /Index is zero-based within the input EDB\./);
-      return status(S.INVALID_FIELD)(error);
+      return status(S.PAYLOAD_TOO_LARGE)(error);
     };
     assert.throws(() => rules.solve(edb), checkError);
     const session = rules.prepare();
