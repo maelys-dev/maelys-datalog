@@ -26,6 +26,8 @@ jobs:
           cd "$RUNNER_TEMP/original"
           make -f Makefile.afl afl-build
           addr2line -f -C -e build/afl/fuzz_parse_ruleset_afl 0x47afc9 0x3e494
+          objdump -d -C --start-address=0x47af90 --stop-address=0x47b020 build/afl/fuzz_parse_ruleset_afl
+          rg -n '__AFL_FUZZ_TESTCASE_BUF|__AFL_LOOP' /usr/lib/afl /usr/include/afl* 2>/dev/null | head -n 24 || true
           seed=tests/corpus/boundary/max_body_literals_at_limit.dl
           sha256sum "$seed" build/afl/fuzz_parse_ruleset_afl
           export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1:symbolize=0
