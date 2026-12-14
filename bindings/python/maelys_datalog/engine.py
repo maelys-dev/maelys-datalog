@@ -422,6 +422,8 @@ class Ruleset:
     def __init__(self, engine: Engine, policy) -> None:
         self._engine = engine
         self._policy = policy
+        # The number of enabled policies is fixed when the ruleset is loaded.
+        self._policy_count: int | None = None
         self._closed = False
         self._results: list[SolveResult] = []
         self._sessions: list[Session] = []
@@ -438,9 +440,12 @@ class Ruleset:
     @property
     def policy_count(self) -> int:
         self._require_open()
-        out = ffi.new("size_t *")
-        _check(lib.maelys_datalog_policy_count(self._policy, out), "count policies")
-        return int(out[0])
+        count = self._policy_count
+        if count is None:
+            out = ffi.new("size_t *")
+            _check(lib.maelys_datalog_policy_count(self._policy, out), "count policies")
+            count = self._policy_count = int(out[0])
+        return count
 
     def reads_predicate(self, name: str, arity: int, policy_index: int = 0) -> bool:
         """Read cached structural body use; no native session is created."""
@@ -871,7 +876,9 @@ class Edb:
                 raise TypeError("policy_index must be an int")
             # Use the same plain integer for bounds, memo lookup and CFFI.
             policy_index = int.__index__(policy_index)
-        count = ruleset.policy_count
+        count = ruleset._policy_count
+        if count is None:
+            count = ruleset.policy_count
         if policy_index is None:
             policy_index = 0 if count == 1 else None
         elif not 0 <= policy_index < count:

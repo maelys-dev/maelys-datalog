@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from maelys_datalog import Engine, MaelysDatalogError, Predicate, Status
+import maelys_datalog.engine as binding
 from maelys_datalog.engine import ffi, lib
 
 
@@ -166,24 +167,33 @@ def shared_validation_stays_with_one_ruleset():
                     staged.assert_called_once()
 
 
+def write_manifest(directory, policies):
+    manifest = directory / "manifest.json"
+    document = dict(policy_set_id="pair", policy_set_version="1", manifest_version="1",
+        default_profile="enforce", created_for="test", strict_loading=True,
+        fail_closed=True, capabilities=[], policies=policies)
+    manifest.write_text(json.dumps(document))
+    return manifest
+
+
+def two_policy_manifest(engine, directory):
+    policies = []
+    for name in ("first", "second"):
+        engine.register_domain("domain_" + name, [
+            Predicate.edb(name, 1), Predicate.idb_query("out", 1),
+        ])
+        source = f"out(X) :- {name}(X)."
+        path = directory / f"{name}.dl"
+        path.write_text(source)
+        policies.append(dict(policy_id=name, domain="domain_" + name,
+            file=path.name, sha256=sha256(source.encode()).hexdigest(), mode="enforce",
+            enabled=True, description=name, queries=[dict(name="out", arity=1)]))
+    return write_manifest(directory, policies)
+
+
 def early_validation_uses_selected_policy(tmp_path):
     with Engine() as engine:
-        policies = []
-        for name in ("first", "second"):
-            engine.register_domain("domain_" + name, [
-                Predicate.edb(name, 1), Predicate.idb_query("out", 1),
-            ])
-            source = f"out(X) :- {name}(X)."
-            path = tmp_path / f"{name}.dl"
-            path.write_text(source)
-            policies.append(dict(policy_id=name, domain="domain_" + name,
-                file=path.name, sha256=sha256(source.encode()).hexdigest(), mode="enforce",
-                enabled=True, description=name, queries=[dict(name="out", arity=1)]))
-        manifest = tmp_path / "manifest.json"
-        document = dict(policy_set_id="pair", policy_set_version="1", manifest_version="1",
-            default_profile="enforce", created_for="test", strict_loading=True,
-            fail_closed=True, capabilities=[], policies=policies)
-        manifest.write_text(json.dumps(document))
+        manifest = two_policy_manifest(engine, tmp_path)
         with engine.load_manifest(manifest) as rules, closing(rules.edb()) as deferred, \
                 closing(rules.edb(policy_index=0)) as first, closing(rules.edb(policy_index=1)) as selected:
             first.add_fact("first", [1])
@@ -233,8 +243,7 @@ def early_validation_uses_selected_policy(tmp_path):
                     assert result.contains_fact("out", [42])
             with pytest.raises(IndexError):
                 rules.edb(policy_index=2)
-        document["policies"] = []
-        manifest.write_text(json.dumps(document))
+        manifest = write_manifest(tmp_path, [])
         with engine.load_manifest(manifest) as rules, closing(rules.edb()) as edb:
             edb.add_fact("first", [1])
             assert len(edb) == 1
@@ -242,7 +251,84 @@ def early_validation_uses_selected_policy(tmp_path):
                 rules.edb(policy_index=0)
 
 
-@pytest.mark.parametrize("case", ["append", "single", "shared", "policy"])
+class PolicyCountCalls:
+    def __init__(self, native):
+        self.native = native
+        self.calls = 0
+
+    def __getattr__(self, name):
+        return getattr(self.native, name)
+
+    def maelys_datalog_policy_count(self, policy, out):
+        self.calls += 1
+        return self.native.maelys_datalog_policy_count(policy, out)
+
+
+def load_single_policy(engine):
+    engine.register_domain("count_input", [
+        Predicate.edb("seed", 1), Predicate.idb_query("out", 1),
+    ])
+    return engine.load_inline_ruleset("count_input", "count", "out(X) :- seed(X).")
+
+
+def policy_count_read_once(_tmp_path):
+    counter = PolicyCountCalls(binding.lib)
+    with Engine() as engine, load_single_policy(engine) as rules, patch.object(binding, "lib", counter):
+        for _ in range(3):
+            with closing(rules.edb()) as edb:
+                assert len(edb) == 0
+        assert rules.policy_count == 1
+        assert rules.program_counts().rules == 1
+        assert rules.reads_predicate("seed", 1)
+        with closing(rules.prepare()):
+            pass
+        assert counter.calls == 1, f"expected one native count, got {counter.calls}"
+
+
+def policy_count_caches_zero(tmp_path):
+    counter = PolicyCountCalls(binding.lib)
+    manifest = write_manifest(tmp_path, [])
+    with Engine() as engine, engine.load_manifest(manifest) as rules, patch.object(binding, "lib", counter):
+        assert rules.policy_count == 0
+        assert rules.policy_count == 0
+        assert counter.calls == 1, f"expected one native count for zero, got {counter.calls}"
+
+
+def policy_count_requires_open_ruleset(_tmp_path):
+    with Engine() as engine, load_single_policy(engine) as rules:
+        assert rules.policy_count == 1
+        rules.close()
+        with pytest.raises(RuntimeError, match="^Ruleset is closed$"):
+            _ = rules.policy_count
+        with pytest.raises(RuntimeError, match="^Ruleset is closed$"):
+            rules.edb()
+
+
+def policy_count_is_per_ruleset(tmp_path):
+    counter = PolicyCountCalls(binding.lib)
+    with Engine() as engine, load_single_policy(engine) as one:
+        manifest = two_policy_manifest(engine, tmp_path)
+        with engine.load_manifest(manifest) as two, patch.object(binding, "lib", counter):
+            assert one.policy_count == 1
+            assert two.policy_count == 2
+            assert one.policy_count == 1
+            with pytest.raises(IndexError, match="^policy_index outside the loaded policy set$"):
+                one.edb(policy_index=1)
+            with closing(two.edb(policy_index=1)) as edb:
+                edb.add_fact("second", [42])
+                with two.solve(edb, policy_index=1) as result:
+                    assert result.contains_fact("out", [42])
+
+
+POLICY_COUNT_CASES = {
+    "count-once": policy_count_read_once,
+    "count-zero": policy_count_caches_zero,
+    "count-closed": policy_count_requires_open_ruleset,
+    "count-isolation": policy_count_is_per_ruleset,
+}
+
+
+@pytest.mark.parametrize("case", ["append", "single", "shared", "policy", *POLICY_COUNT_CASES])
 def test_append_validation_in_isolated_registry(case, tmp_path):
     # The native domain registry is process-wide and has a fixed capacity.
     completed = subprocess.run([sys.executable, __file__, case, str(tmp_path)],
@@ -257,5 +343,7 @@ if __name__ == "__main__":
         single_fact_validation_reuses_only_successful_pairs()
     elif sys.argv[1] == "shared":
         shared_validation_stays_with_one_ruleset()
-    else:
+    elif sys.argv[1] == "policy":
         early_validation_uses_selected_policy(Path(sys.argv[2]))
+    else:
+        POLICY_COUNT_CASES[sys.argv[1]](Path(sys.argv[2]))
