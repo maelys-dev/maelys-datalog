@@ -28,7 +28,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
   and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
 
-### Python performance review — exception accepted on `e36ebb4`
+### Python performance review of `e36ebb4`
 
 [Run 49359237731](https://github.com/maelys-dev/maelys-datalog/actions/runs/49359237731)
 measures `main` commit `e36ebb451679cd482df0930c03f010982f8c2e8d` (#231)
@@ -69,17 +69,16 @@ Against the anchor, no complete-request row is beyond its envelope in both
 rounds, and one is in a single round.
 
 In the input phase, 41 of the 64 median/p95 rows against v0.27.1 and 22
-against the anchor are beyond their envelope in both rounds. The benchmark
-adds every fact with `Edb.add_fact`, which now validates the predicate and
-arity at append (#230). Pooled over the six passes, the raw samples place the
-difference against v0.27.1 at about 0.10 to 0.15 µs per `add_fact` and about
-0.7 µs per newly created EDB. The pooled Release complete-request medians
-rise by 1.7% to 4.1%, and the Release solve-phase medians move by −1.3 to
-+0.8 µs. These phase timings inform the diagnosis; they are not a tolerance
-or a performance guarantee.
+against the anchor are beyond their envelope in both rounds. Against v0.27.1,
+the median rows among them are +1.63% to +8.33% per round, and the Release
+complete-request medians are +0.08% to +4.85% per round. The benchmark adds
+every fact with `Edb.add_fact`, which now validates the predicate and arity at
+append (#230). Phases and totals are sampled in separate loops, so no per-call
+cost is derived here.
 
 Four rows against v0.27.1 outside the input phase and the totals are beyond
-their envelope in both rounds. They are not attributed:
+their envelope in both rounds, by +0.05 to +0.96 µs per round. They are not
+attributed:
 
 | Reference | Configuration / case / phase | Statistic | Round 1 | Round 2 | Null envelope |
 | --- | --- | --- | --- | --- | --- |
@@ -97,7 +96,8 @@ LARGE-Release/7-integer-solve/total p95 row (+3.11%, +27.95%) does not recur
 here (−0.61%, −0.88%).
 
 David accepted this named report's append-validation cost on 2026-12-15, in
-exchange for rejecting invalid facts at append. This is a decision on this
+exchange for rejecting invalid facts at append. His decision on the four
+unattributed rows above is not recorded yet. This is a decision on this
 report, not an automatic attribution or a performance guarantee. A later
 runtime, binding, build or harness change before the release needs its own
 report and review.
