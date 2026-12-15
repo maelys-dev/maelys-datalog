@@ -28,6 +28,80 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
   and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
 
+### Python performance review — exception accepted on `e36ebb4`
+
+[Run 49359237731](https://github.com/maelys-dev/maelys-datalog/actions/runs/49359237731)
+measures `main` commit `e36ebb451679cd482df0930c03f010982f8c2e8d` (#231)
+against v0.27.1 `b1019f782e15ed95cc6f161dda71a16701c7c753` and the immutable
+v0.11.1 anchor `0f247a7c81ec4a297f35ccee2bf007344f72ac7e`.
+
+- Artifact: `python-performance-e36ebb451679cd482df0930c03f010982f8c2e8d`.
+- `report.json` SHA-256:
+  `8898bc8a09c17a6a8fc0319bbd1a276d22143c18d078b6d62a481fde937bf6c8`.
+
+The schema-4 report is release-eligible and keeps the status
+`review_required`. The three-request positive control is detected: all 64 warm
+total median/p95 rows are slower in both rounds. The informative v0.11.0
+historical control is also detected in this run. It neither replaces the
+positive control nor approves the candidate.
+
+The run has 186 raw A/A alert rows: 178 warm and 8 informative cold. After
+null screening, 154 rows require review: 105 against v0.27.1 and 49 against
+the anchor. Against v0.27.1, 32 of the 64 complete-request rows are a raw
+slowdown beyond their null envelope in at least one round, and these 11 in
+both:
+
+| Reference | Configuration / case / phase | Statistic | Round 1 | Round 2 | Null envelope |
+| --- | --- | --- | --- | --- | --- |
+| v0.27.1 | LARGE-Release/7-integer-solve/total | median | +3.04% | +1.91% | 1.88% |
+| v0.27.1 | LARGE-Release/93-integer-solve/total | median | +3.56% | +4.85% | 1.96% |
+| v0.27.1 | LARGE-Release/93-integer-solve/total | p95 | +2.91% | +3.71% | 2.41% |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/total | median | +3.94% | +2.03% | 1.64% |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/total | p95 | +3.50% | +1.80% | 1.29% |
+| v0.27.1 | LARGE-default/7-integer-solve/total | p95 | +2.81% | +4.80% | 1.88% |
+| v0.27.1 | LARGE-default/93-symbol-prepared/total | p95 | +2.27% | +1.55% | 0.85% |
+| v0.27.1 | SMALL-Release/7-integer-solve/total | median | +3.04% | +2.88% | 1.74% |
+| v0.27.1 | SMALL-Release/7-symbol-solve/total | median | +3.09% | +3.02% | 3.01% |
+| v0.27.1 | SMALL-Release/93-symbol-prepared/total | p95 | +4.01% | +4.18% | 3.74% |
+| v0.27.1 | SMALL-default/7-symbol-solve/total | median | +2.61% | +2.28% | 1.43% |
+
+Against the anchor, no complete-request row is beyond its envelope in both
+rounds, and one is in a single round.
+
+In the input phase, 41 of the 64 median/p95 rows against v0.27.1 and 22
+against the anchor are beyond their envelope in both rounds. Against v0.27.1,
+the median rows among them are +1.63% to +8.33% per round, and the Release
+complete-request medians are +0.08% to +4.85% per round. The benchmark adds
+every fact with `Edb.add_fact`, which now validates the predicate and arity at
+append (#230). Phases and totals are sampled in separate loops, so no per-call
+cost is derived here.
+
+Four rows against v0.27.1 outside the input phase and the totals are beyond
+their envelope in both rounds, by +0.05 to +0.96 µs per round. They are not
+attributed:
+
+| Reference | Configuration / case / phase | Statistic | Round 1 | Round 2 | Null envelope |
+| --- | --- | --- | --- | --- | --- |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/solve | median | +1.51% | +1.34% | 1.02% |
+| v0.27.1 | SMALL-Release/7-symbol-solve/query | p95 | +3.30% | +2.84% | 1.95% |
+| v0.27.1 | SMALL-default/7-integer-solve/close | min | +3.26% | +4.15% | 2.73% |
+| v0.27.1 | SMALL-default/93-symbol-solve/close | min | +4.90% | +7.21% | 4.22% |
+
+Run 49169874294 measured `3361b419e1725b65843f1f820776578a4343620d` (#230),
+before #231 cached the policy count read at EDB creation; its `report.json`
+SHA-256 is
+`78c1f0ae26099f4aceccd98a33c21e3a7ae56f43692f02ebdd0cad19dfcf784b`. That run
+had 13 complete-request rows beyond their envelope in both rounds. Its
+LARGE-Release/7-integer-solve/total p95 row (+3.11%, +27.95%) does not recur
+here (−0.61%, −0.88%).
+
+David accepted the slowdowns observed in this named report on 2026-12-15,
+including the four unattributed phase rows, in exchange for rejecting invalid
+facts at append. This is a decision on this report, not an automatic
+attribution or a performance guarantee. A later
+runtime, binding, build or harness change before the release needs its own
+report and review.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
