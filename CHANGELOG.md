@@ -28,7 +28,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
   and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
 
-### Python performance review of `e36ebb4`
+### Python performance review — exception accepted on `e36ebb4`
 
 [Run 49359237731](https://github.com/maelys-dev/maelys-datalog/actions/runs/49359237731)
 measures `main` commit `e36ebb451679cd482df0930c03f010982f8c2e8d` (#231)
@@ -95,10 +95,10 @@ had 13 complete-request rows beyond their envelope in both rounds. Its
 LARGE-Release/7-integer-solve/total p95 row (+3.11%, +27.95%) does not recur
 here (−0.61%, −0.88%).
 
-David accepted this named report's append-validation cost on 2026-12-15, in
-exchange for rejecting invalid facts at append. His decision on the four
-unattributed rows above is not recorded yet. This is a decision on this
-report, not an automatic attribution or a performance guarantee. A later
+David accepted the slowdowns observed in this named report on 2026-12-15,
+including the four unattributed phase rows, in exchange for rejecting invalid
+facts at append. This is a decision on this report, not an automatic
+attribution or a performance guarantee. A later
 runtime, binding, build or harness change before the release needs its own
 report and review.
 
