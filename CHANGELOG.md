@@ -102,6 +102,38 @@ attribution or a performance guarantee. A later
 runtime, binding, build or harness change before the release needs its own
 report and review.
 
+#### Second measurement on `026462d`
+
+[Run 49558065311, attempt 2](https://github.com/maelys-dev/maelys-datalog/actions/runs/49558065311/attempts/2)
+measures `026462d203bfee4dfd392248d862c9c202d57f44` against the same references.
+Only `CHANGELOG.md` differs from `e36ebb4`. The artifact is
+`python-performance-026462d203bfee4dfd392248d862c9c202d57f44`, with
+`report.json` SHA-256
+`9bdba3d93601be4791884c7c9a6ff09dbe4fed0cbdb06ab61428ea481c1c8fc8`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected across all 32 case and build
+combinations. After null screening, 138 rows require review, 105 against
+v0.27.1 and 33 against v0.11.1. Against v0.27.1, 36 of 64 complete-request
+rows trigger review in at least one round and 11 in both. Four of those 11
+also triggered in both rounds on `e36ebb4`. In the input phase, 31 of 64 rows
+trigger in both rounds, down from 41. Eight first-request alerts against
+v0.11.1 remain informative.
+
+Across both rounds, the Release complete-request median increases range from
++0.07% to +7.62% against v0.27.1. The upper end is the SMALL Release case with
+93 symbolic facts and a prepared session. Its median increases by +7.62% and
++2.88%, or +29.05 and +11.18 µs. The four previously recorded phase alerts
+outside input and total do not repeat in both rounds. Four other phase rows
+trigger in both rounds and remain unattributed. They include the SMALL
+default query p95 for 93 integer facts against v0.11.1, up +12.42% and
++11.56% (+2.15 and +1.97 µs), while that case's complete-request median is
+85.16 and 87.26 µs faster against the same reference.
+
+On 2026-12-16, David also accepted the slowdowns observed in this second
+report, including its unattributed phase results. The original review and
+the two reports' classifications remain part of the release record.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
