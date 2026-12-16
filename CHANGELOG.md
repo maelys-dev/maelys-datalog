@@ -169,6 +169,36 @@ explicitly including the complete-request p95 against v0.11.1. The earlier
 decisions and all three reports' original classifications remain part of
 the release record.
 
+#### Fourth measurement on `44bda120`
+
+[Run 49873253204, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49873253204/attempts/1)
+measures `44bda1208c28807155464d3416923ff0f4386fe0` against the same references.
+Only `CHANGELOG.md` differs from the three earlier measured commits. This run
+used an AMD EPYC 7763 runner. The three earlier runs used Intel Xeon runners.
+The artifact is `python-performance-44bda1208c28807155464d3416923ff0f4386fe0`,
+with `report.json` SHA-256
+`8dd46ea94dd86c4a101d7e2b88c85512e5731ca7edf875f2efa3d3214094653b`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected in all 32 case and build
+combinations. The informative v0.11.0 historical control is detected in
+fewer than all combinations. After null screening, 132 rows require review,
+103 against v0.27.1 and 29 against v0.11.1. Against v0.27.1, 32 of the 64
+complete-request rows exceed their envelope in at least one round and 15 in
+both. Four of those 15 did not exceed their envelope in both rounds in any
+earlier report. One is the LARGE default median with 93 integer facts and a
+prepared session, up +5.08% and +2.14% (+41.8 and +17.6 µs). In the input
+phase, 31 of 64 rows exceed their envelope in both rounds against v0.27.1.
+
+Against v0.11.1, one complete-request row exceeds its envelope in one round
+and none in both. The LARGE Release complete-request p95 with seven symbolic
+facts and a prepared session is within its envelope at +0.99% and −1.09%.
+Its increases of +5.87% and +7.02% on `535f37d4` remain recorded above.
+
+On 2026-12-16, David accepted the slowdowns observed in this fourth report.
+The earlier decisions and all four reports' original classifications remain
+part of the release record.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
