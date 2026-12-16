@@ -7,6 +7,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.28.0 — 2026-12-16
+
 ### Added
 
 - C consumers can call `maelys_datalog_policy_validate_input_facts()` to check
@@ -28,7 +30,23 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
   and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
 
-### Python performance review — exception accepted on `e36ebb4`
+- Python caches the enabled-policy count per open ruleset, avoiding repeated
+  native count calls when creating an EDB (#231).
+
+### Fixed
+
+- JavaScript distinguishes non-finite or fractional numbers from integers
+  outside the safe `number` range. Indexed solve diagnostics identify the
+  zero-based position within the complete EDB (#229).
+
+### Python performance review — four accepted reports
+
+On 2026-12-16, David confirmed the four named reports below as the performance
+basis for this release. He asked to retain run 49912124948 as a complementary
+observation. The four original decisions and the reports' classifications
+are recorded below.
+
+#### First measurement on `e36ebb4`
 
 [Run 49359237731](https://github.com/maelys-dev/maelys-datalog/actions/runs/49359237731)
 measures `main` commit `e36ebb451679cd482df0930c03f010982f8c2e8d` (#231)
@@ -198,6 +216,34 @@ Its increases of +5.87% and +7.02% on `535f37d4` remain recorded above.
 On 2026-12-16, David accepted the slowdowns observed in this fourth report.
 The earlier decisions and all four reports' original classifications remain
 part of the release record.
+
+#### Complementary observation on `82f5331d`
+
+[Run 49912124948, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49912124948/attempts/1)
+measures `82f5331db794e24fb70db0e0eadf2393d6b94569` against the same references.
+Only `CHANGELOG.md` differs from the four earlier measured commits. This run
+used an Intel Xeon Platinum 8370C runner. The artifact is
+`python-performance-82f5331db794e24fb70db0e0eadf2393d6b94569`, with
+`report.json` SHA-256
+`df8741aa69fc6669bc798a5f666f7d41c5d0084c8ab4637fc1663bda55462e84`.
+
+The schema-4 report is release-eligible and retains `review_required`.
+The three-request positive control is detected in all 32 case and build
+combinations. After null screening, 145 rows require review, 115 against
+v0.27.1 and 30 against v0.11.1. Against v0.27.1, 20 of 64 complete-request
+rows exceed their envelope in both rounds. Fourteen of the 20 use 93 facts.
+Six did not exceed their envelope in both rounds in any earlier report,
+all in the default build mode. In the input phase, 29 of 64 rows exceed
+their envelope in both rounds, and the solve phase has six such rows.
+Phases and complete requests are measured in separate loops.
+
+Against v0.11.1, no complete-request row exceeds its envelope in both rounds.
+The LARGE Release complete-request p95 with seven symbolic facts and a
+prepared session is within its envelope at −0.66% and −1.10%. The observation
+on `535f37d4` remains in the record above.
+
+David designated this run as a complementary observation. The release
+decision covers the four named reports above.
 
 ## 0.27.1 — 2026-11-07
 
