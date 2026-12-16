@@ -134,6 +134,41 @@ On 2026-12-16, David also accepted the slowdowns observed in this second
 report, including its unattributed phase results. The original review and
 the two reports' classifications remain part of the release record.
 
+#### Third measurement on `535f37d4`
+
+[Run 49861175981, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49861175981/attempts/1)
+measures `535f37d4de62b609e3451f67f8ce125155e23da0` against the same references.
+Only `CHANGELOG.md` differs from the two earlier measured commits. The artifact
+is `python-performance-535f37d4de62b609e3451f67f8ce125155e23da0`, with
+`report.json` SHA-256
+`966985e4def7343ff2b44d392285bc44cb052939eed9e9ed6f6df8e46605816c`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected across all 32 case and build
+combinations. After null screening, 142 rows require review, 100 against
+v0.27.1 and 42 against v0.11.1. Against v0.27.1, 34 of 64 complete-request
+rows exceed their envelope in at least one round and 18 in both, compared
+with 11 in both rounds in each earlier report. The two rows that exceed
+their envelope in both rounds of all three reports are the SMALL default
+and Release complete-request medians for a fresh solve with seven symbolic
+facts. In the input phase, 34 of 64 rows against v0.27.1 exceed their
+envelope in both rounds.
+
+Across both rounds, the Release complete-request median increases against
+v0.27.1 range from +0.70% to +6.78%. The LARGE Release fresh solve with
+93 integer facts increases by +5.84% and +6.78% (+21.0 and +24.2 µs).
+Against v0.11.1, two complete-request rows exceed their envelope in at least
+one round and one in both. That row is the LARGE Release complete-request
+p95 with seven symbolic facts and a prepared session, up +5.87% and +7.02%
+(+3.17 and +3.69 µs). The first round narrowly exceeds the matched null
+envelope. The two earlier reports measured small decreases on this row.
+The cause of the p95 increase remains undetermined.
+
+On 2026-12-16, David accepted the slowdowns observed in this third report,
+explicitly including the complete-request p95 against v0.11.1. The earlier
+decisions and all three reports' original classifications remain part of
+the release record.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
