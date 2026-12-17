@@ -14,6 +14,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   diagnostic codes or statuses. Unsafe-variable diagnostics identify the source
   name and position; stratification failures point to the responsible rule.
   Arithmetic comparisons are documented as checks that never bind variables.
+- Populate structured capacity details for input EDB string/text and raw batch
+  failures, including Python's bounded staging rejection. Clarify Python domain
+  re-registration conflicts and document result leases and fingerprint coverage.
 
 ### Clarified
 

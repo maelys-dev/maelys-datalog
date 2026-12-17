@@ -17,6 +17,9 @@ PRED_IDB = int(lib.MAELYS_DATALOG_PREDICATE_IDB)
 PRED_QUERY = int(lib.MAELYS_DATALOG_PREDICATE_QUERY)
 PRED_POLICY_FACT = int(lib.MAELYS_DATALOG_PREDICATE_POLICY_FACT)
 _REGISTRY_LOCK = threading.RLock()
+# Successful binding registrations are process-wide, just like the native
+# registry. Key by the native spelling, independent of str subclass hashing.
+_REGISTERED_DOMAIN_NAMES: set[bytes] = set()
 _INPUTS_TOKEN = object()
 _INT64_MIN = -(1 << 63)
 _INT64_MAX = (1 << 63) - 1
@@ -222,6 +225,20 @@ def _check(status: int, step: str, diagnostic=None) -> None:
     )
 
 
+def _input_batch_capacity_error(observed: int, limit: int, operation: str) -> MaelysDatalogError:
+    # Error-only helper: do not add local slots or setup to successful add_facts.
+    message = "Input batch exceeds the EDB fact limit (before deduplication)"
+    hint = "No facts from this batch were appended; reduce the batch and retry."
+    status = int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE)
+    return MaelysDatalogError(status, message, hint, diagnostic=Diagnostic(
+        source=int(lib.MAELYS_DATALOG_DIAGNOSTIC_SOLVE), status=status,
+        code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED), phase="input",
+        present=int(lib.MAELYS_DATALOG_DIAGNOSTIC_CAPACITY),
+        observed_count=observed, limit=limit,
+        limit_kind=int(lib.MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS),
+        message=message, hint=hint), operation=operation)
+
+
 def _name(value: str, label: str) -> bytes:
     if not isinstance(value, str) or not value:
         raise TypeError(f"{label} must be a nonempty str")
@@ -293,6 +310,7 @@ class Engine:
     ) -> None:
         self._require_open()
         domain_name = ffi.new("char[]", _name(name, "domain name"))
+        domain_key = ffi.string(domain_name)
         if not predicates:
             raise ValueError("at least one predicate is required")
         declarations = ffi.new("maelys_datalog_predicate_t[]", len(predicates))
@@ -320,7 +338,17 @@ class Engine:
         domain.atoms = atom_array
         domain.atom_count = len(atom_buffers)
         with _REGISTRY_LOCK:
-            _check(lib.maelys_datalog_domain_register(domain), "register domain")
+            status = lib.maelys_datalog_domain_register(domain)
+            if status == lib.MAELYS_DATALOG_STATUS_INVALID_FIELD and domain_key in _REGISTERED_DOMAIN_NAMES:
+                registered_name = domain_key.decode("utf-8", errors="replace")
+                message = f"Domain {registered_name!r} is already registered with different content"
+                hint = "Reuse the registered declaration or choose a different domain name."
+                raise MaelysDatalogError(int(status), message, hint, diagnostic=Diagnostic(
+                    status=int(status), code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED),
+                    phase="register", domain=registered_name, message=message, hint=hint),
+                    operation="register domain")
+            _check(status, "register domain")
+            _REGISTERED_DOMAIN_NAMES.add(domain_key)
 
     def load_inline_ruleset(
         self, domain: str, policy_id: str, source: str,
@@ -482,6 +510,13 @@ class Ruleset:
 
     @property
     def fingerprint(self) -> str:
+        """Loaded-set identity: ordered policy IDs, domain names, policy authority
+        hashes and query whitelist (including whether it is enforced).
+
+        Domain contents, backend and request facts are not covered directly.
+        For standard policies the authority hash is the source SHA-256.
+        Extended compilation can also bind module/domain semantics into it.
+        """
         self._require_open()
         out = ffi.new("char[65]")
         _check(lib.maelys_datalog_policy_fingerprint(self._policy, out), "policy fingerprint")
@@ -627,6 +662,12 @@ class Session:
 
     @property
     def fingerprint(self) -> str:
+        """Selected policy's authority SHA-256, independent of the set whitelist.
+
+        Standard policies retain their source SHA-256; the domain contents are
+        not included. Extended compilation can bind module/domain semantics.
+        This is not the loaded-set or execution fingerprint.
+        """
         self._require_open()
         out = ffi.new("char[65]")
         _check(lib.maelys_datalog_session_fingerprint(self._session, out), "session fingerprint")
@@ -634,6 +675,16 @@ class Session:
 
     @property
     def execution_fingerprint(self) -> str:
+        """Hash of the compiled program, domain vocabulary, admitted queries,
+        backend name and semantic ID, required capabilities, work limit and
+        size profile. It also covers configured session capacities and
+        resource options when applicable.
+
+        When retained inputs are attached, their fact, addition and removal
+        capacities and fixed symbol vocabulary also enter the hash. The
+        fingerprint is independent of the facts supplied by a request and
+        the values in its result.
+        """
         self._require_open()
         out = ffi.new("char[65]")
         _check(lib.maelys_datalog_session_execution_fingerprint(self._session, out),
@@ -660,6 +711,12 @@ class Session:
             self._busy = False
 
     def solve(self, edb: Edb) -> SolveResult:
+        """Solve one buffered request using reusable native state.
+
+        Raises RuntimeError if the previous result is still open. Close that
+        result before reusing this Session. This binding lease error retains
+        its RuntimeError type; it is not a MaelysDatalogError.
+        """
         self._require_open()
         if self._busy:
             raise RuntimeError("Session input is being staged")
@@ -981,11 +1038,7 @@ class Edb:
         staged: list[tuple[str, tuple[object, ...]]] = []
         for item in facts:
             if len(staged) >= self._fact_capacity:
-                raise MaelysDatalogError(
-                    int(lib.MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE),
-                    "Input batch exceeds the EDB fact limit (before deduplication)",
-                    "No facts from this batch were appended; reduce the batch and retry.",
-                    operation=operation)
+                raise _input_batch_capacity_error(len(staged) + 1, self._fact_capacity, operation)
             if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
                 raise TypeError("each fact must be a (predicate, terms) pair")
             predicate, terms = item
@@ -1073,11 +1126,20 @@ class SolveResult:
 
     @property
     def fingerprint(self) -> str:
+        """Deciding policy authority hash; see Session.fingerprint.
+
+        Independent of the loaded-set query whitelist. For a standard policy,
+        this is its source SHA-256, not a hash of domain contents or input facts.
+        """
         self._require_open()
         return self._session.fingerprint
 
     @property
     def execution_fingerprint(self) -> str:
+        """Execution identity of the session, including applicable resource
+        and retained input configuration. See Session.execution_fingerprint
+        for the full description.
+        """
         self._require_open()
         return self._session.execution_fingerprint
 

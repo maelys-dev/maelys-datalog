@@ -220,3 +220,33 @@ invalid enabled policy rejects the entire manifest. Disabled entries retain
 required metadata validation, but their source is neither read nor hash-checked.
 An enabled `test_only` entry rejects the entire load without explicit test-only
 permission; it is not silently skipped.
+
+## Input failure diagnostics and Python identities
+
+`INPUT_EDB_TEXT_BYTES` is a public build limit, separate from
+`STRING_POOL_BYTES`. The input EDB copies distinct predicate names and symbol
+strings, including their NUL terminators, into its own fixed arena. Its capacity
+can be explicitly smaller than the build limit. A text-capacity rejection reports
+the used-plus-pending distinct bytes and the rejected string, including NUL;
+`MAX_STRING_BYTES` instead bounds one string, excluding NUL. Both failures carry
+the existing CAPACITY section and the corresponding public limit identifier.
+Overlong strings report the bounded observation `MAX_STRING_BYTES + 1`, which is
+a lower bound when the actual string is longer. Rejected batches remain atomic.
+
+Python's pre-native raw batch bound reports CAPACITY with `MAX_EDB_FACTS` and the
+EDB's actual configured capacity, before deduplication. A live result still
+prevents `Session.solve` reuse with a binding `RuntimeError`.
+
+The loaded-set fingerprint includes policy identities, domain names, authority
+hashes and the query whitelist. A selected standard policy's authority hash is
+its source SHA-256; it excludes the whitelist and domain contents. Extended
+compilation can include module/domain semantics in authority.
+
+Execution identity includes the compiled program, domain vocabulary, admitted
+queries, backend name and semantic ID, required capabilities, work limit and
+size profile. When applicable it also includes configured session capacities
+for input facts, derived facts, symbols and text, the memory mode and required
+resource features, the elastic allocation cap, and the ABI 7 input delivery
+contract. Attaching retained inputs also incorporates their fact, addition and
+removal capacities and fixed symbol vocabulary. Request facts and result values
+are outside the execution fingerprint.
