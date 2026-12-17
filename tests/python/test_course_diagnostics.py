@@ -59,6 +59,7 @@ if __name__ == "__main__":
                         with self.assertRaises(MaelysDatalogError) as caught:
                             edb.add_facts(("seed", [1]) for _ in range(capacity + 1))
                         self.capacity(caught.exception, capacity + 1, capacity, "MAX_EDB_FACTS")
+                        self.assertEqual(caught.exception.operation, "add_facts")
                         self.assertEqual(len(edb), 0)
                         edb.add_facts([("seed", [1])])
                         self.assertEqual(len(edb), 1)
@@ -105,6 +106,25 @@ if __name__ == "__main__":
                 self.assertIn("already registered with different content", error.message)
                 self.assertTrue(error.hint)
             self.assertIsNone(self.engine.register_domain(name, declaration))
+
+        def test_domain_conflict_ignores_str_subclass_repr(self):
+            class DomainName(str):
+                def __repr__(self):
+                    raise AssertionError("domain conflict must not call the caller's repr")
+
+            name = "course_repr_conflict"
+            declaration = [Predicate.edb("seed", 1)]
+            self.engine.register_domain(DomainName(name), declaration)
+            with self.assertRaises(MaelysDatalogError) as caught:
+                self.engine.register_domain(DomainName(name), [Predicate.edb("seed", 2)])
+            error = caught.exception
+            self.assertEqual(error.status, -2)
+            self.assertEqual(error.operation, "register domain")
+            self.assertEqual(error.diagnostic.phase, "register")
+            self.assertIs(type(error.diagnostic.domain), str)
+            self.assertEqual(error.diagnostic.domain, name)
+            self.assertEqual(error.message, f"Domain {name!r} is already registered with different content")
+            self.assertIsNone(self.engine.register_domain(DomainName(name), declaration))
 
         def test_domain_conflict(self):
             self.engine.register_domain("course_conflict", [Predicate.edb("seed", 1)])

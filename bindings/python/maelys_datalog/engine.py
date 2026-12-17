@@ -340,11 +340,12 @@ class Engine:
         with _REGISTRY_LOCK:
             status = lib.maelys_datalog_domain_register(domain)
             if status == lib.MAELYS_DATALOG_STATUS_INVALID_FIELD and domain_key in _REGISTERED_DOMAIN_NAMES:
-                message = f"Domain {name!r} is already registered with different content"
+                registered_name = domain_key.decode("utf-8", errors="replace")
+                message = f"Domain {registered_name!r} is already registered with different content"
                 hint = "Reuse the registered declaration or choose a different domain name."
                 raise MaelysDatalogError(int(status), message, hint, diagnostic=Diagnostic(
                     status=int(status), code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED),
-                    phase="register", domain=name, message=message, hint=hint),
+                    phase="register", domain=registered_name, message=message, hint=hint),
                     operation="register domain")
             _check(status, "register domain")
             _REGISTERED_DOMAIN_NAMES.add(domain_key)
