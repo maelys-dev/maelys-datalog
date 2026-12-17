@@ -25,6 +25,69 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   policies. Disabled source files are not read or hash-checked; enabled test-only
   policies require explicit permission for the entire manifest to load.
 
+### Python performance review for 0.28.1
+
+#### Accepted hosted report on Intel x86-64
+
+[Run 50022372833, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/50022372833/attempts/1)
+measures `main` at `1dc98c9c0f191a7810c0594d680bb829f899884f` after #226,
+#227 and #228. It compares v0.28.0
+(`a584559a8aabb5601fc5de19b758b7122431f3c5`) and the v0.11.1 anchor
+(`0f247a7c81ec4a297f35ccee2bf007344f72ac7e`) on an Intel Xeon Platinum 8573C.
+
+- Artifact: `python-performance-1dc98c9c0f191a7810c0594d680bb829f899884f`.
+- `report.json` SHA-256:
+  `3e433e8931565dc8760954c8df06d5eef1cd1b16c0c22da372e9f7162daec45f`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected on all 64 warm total median/p95
+rows in both rounds. After screening against the identical-binary controls,
+94 rows require review (65 against v0.28.0 and 29 against v0.11.1). Against
+v0.28.0, 12 of 64 complete-request rows exceed their matched envelope in at
+least one round. Four do so in both rounds, all in SMALL-default at 93 facts.
+No complete-request row exceeds its envelope against v0.11.1.
+
+| SMALL-default case | Complete-request statistic | Round 1 | Round 2 | Null envelope |
+| --- | --- | --- | --- | --- |
+| 93 integers, prepared | median | +3.02% | +2.87% | 1.37% |
+| 93 integers, solve | median | +2.51% | +4.14% | 0.35% |
+| 93 integers, solve | p95 | +3.36% | +4.75% | 1.32% |
+| 93 symbols, solve | median | +4.73% | +2.22% | 1.40% |
+
+Against v0.28.0, median `solve` time increased by 5.77% to 7.60% (about
+14–17 µs) in both rounds across all four SMALL-default cases at 93 facts.
+The matched null envelopes were 0.29% to 0.63%. In SMALL-Release the same
+`solve` medians decreased, mostly by about 5% to 7%. One round had a
+23.85% null envelope. The published Python wheels use Release builds.
+
+On 2026-12-17, David Bromberg accepted the observed differences in this
+named Intel report for 0.28.1, including the SMALL-default `solve` and
+complete-request slowdowns. The acceptance applies to the report above
+and preserves its original classification.
+
+#### Complementary AMD replay
+
+[Run 50056595205, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/50056595205/attempts/1)
+compares v0.28.0 and the squash commits from #226 (`ae3d950`), #227
+(`308a247`) and #228 (`1dc98c9`) on one AMD EPYC 9V74 runner. It uses
+SMALL-default, the four 93-fact cases, independent samples of identical
+binaries and reversed order in each block.
+
+- Artifact: `python-0280-diagnostics-linux-50056595205`.
+- `targeted-report.json` SHA-256:
+  `2f438ab8ccc288fbce111dadc14e2f6fb0f9a0f83d9ecef49b9e985b8050e7e3`.
+
+The Intel `solve` slowdown did not reproduce on AMD. No complete-request
+slowdown exceeded the matching A/A floor and null envelope in both
+rounds of any block. For #228 against v0.28.0, the second AMD block's
+`93-integer-solve` input median rose by 11.1 and 12.7 µs, its input p95
+by 17.3 and 8.9 µs, and its query median by 0.74 and 0.56 µs. These pairs
+of exceedances did not recur in the first block. The direct comparison
+with #227 does not isolate the input effect. The solver sources are
+unchanged. Code placement is a possible explanation for the Intel
+observation, and its cause remains undetermined. The AMD replay is
+complementary evidence. The Intel report remains the accepted release basis.
+
 ## 0.28.0 — 2026-12-17
 
 ### Added
