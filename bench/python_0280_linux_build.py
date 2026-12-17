@@ -24,8 +24,11 @@ assert platform.system() == "Linux" and platform.machine() == "x86_64"
 assert sys.version_info[:3] == (3, 12, 12)
 assert not any(os.environ.get(name) for name in (
     "MALLOC_TRIM_THRESHOLD_", "MALLOC_TOP_PAD_", "GLIBC_TUNABLES", "LD_PRELOAD",
-    "LD_LIBRARY_PATH", "PYTHONHOME",
+    "PYTHONHOME",
 ))
+# setup-python exposes its own libpython directory on the hosted runner.
+# Verify the native extension linkage independently for each build below.
+assert os.environ.get("LD_LIBRARY_PATH", "") in ("", str(Path(sys.prefix) / "lib"))
 compiler = shutil.which("clang-18")
 assert compiler
 assert perf.command(["git", "-C", REPO, "rev-parse", "v0.28.0^{commit}"]) == roles["v0.28.0"]
