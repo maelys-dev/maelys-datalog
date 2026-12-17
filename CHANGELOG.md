@@ -15,6 +15,13 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   name and position; stratification failures point to the responsible rule.
   Arithmetic comparisons are documented as checks that never bind variables.
 
+### Clarified
+
+- Manifest `strict_loading` and `fail_closed` are required, reserved booleans
+  without behavioral effect: every load is atomic and rejects invalid enabled
+  policies. Disabled source files are not read or hash-checked; enabled test-only
+  policies require explicit permission for the entire manifest to load.
+
 ## 0.28.0 — 2026-12-17
 
 ### Added
