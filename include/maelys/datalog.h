@@ -469,6 +469,16 @@ MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_policy_load_manifest_t
 MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_policy_count(
     const maelys_datalog_policy_t *policy,
     size_t *out_count);
+/* Check runtime predicate names, arities and EDB eligibility for one enabled
+ * policy, using manifest order. Does not store facts, allocate, inspect term
+ * values or check storage or solve quotas. A zero-length batch accepts NULL
+ * facts. The first rejected fact has the same vocabulary error message as
+ * solve for the same index. The hint explains that indices start at zero
+ * within the submitted batch and that no facts were appended. */
+MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_policy_validate_input_facts(
+    const maelys_datalog_policy_t *policy, size_t policy_index,
+    const maelys_datalog_fact_t *facts, size_t fact_count,
+    maelys_datalog_diagnostic_t *out_diagnostic);
 /* Read the identifier of one enabled policy without preparing a session or
  * allocating storage. policy_index follows manifest enabled-policy order, as
  * policy_count and session_create do. The returned string is borrowed from

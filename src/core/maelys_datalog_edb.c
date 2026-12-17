@@ -247,18 +247,8 @@ static inline maelys_result_t validate_fact(maelys_datalog_internal_edb_t *edb,
     }
     if (edb->immutable) return MAELYS_ERR_INVALID_STATE;
     maelys_datalog_predicate_id_t pid;
-    if (!maelys_datalog_predicate_registry_find(edb->registry, predicate, arity, &pid)) {
-        return MAELYS_ERR_INVALID_FIELD;
-    }
-    const maelys_datalog_predicate_entry_t *def =
-        maelys_datalog_predicate_registry_get(edb->registry, pid);
-    if (!def) return MAELYS_ERR_INVALID_FIELD;
-    if (def->kind_flags & MAELYS_DATALOG_PRED_KIND_POLICY_FACT) {
-        return MAELYS_ERR_FORBIDDEN;
-    }
-    if (!(def->kind_flags & MAELYS_DATALOG_PRED_KIND_EDB)) {
-        return MAELYS_ERR_INVALID_FIELD;
-    }
+    maelys_result_t rc = maelys_datalog_resolve_edb_predicate(edb->registry, predicate, arity, &pid);
+    if (rc != MAELYS_OK) return rc;
     if (edb->fact_count >= edb->fact_capacity || edb->fact_count >= MAELYS_DATALOG_MAX_EDB_FACTS) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }

@@ -42,6 +42,21 @@ maelys_result_t maelys_datalog_edb_init(maelys_datalog_internal_edb_t *edb,
                                         maelys_datalog_symbol_table_t *symbols,
                                         const maelys_datalog_predicate_registry_t *registry);
 void maelys_datalog_edb_clear(maelys_datalog_internal_edb_t *edb);
+
+static inline maelys_result_t maelys_datalog_resolve_edb_predicate(
+    const maelys_datalog_predicate_registry_t *registry, const char *name,
+    size_t arity, maelys_datalog_predicate_id_t *id) {
+    if (!maelys_datalog_predicate_registry_find(registry, name, arity, id))
+        return MAELYS_ERR_INVALID_FIELD;
+    const maelys_datalog_predicate_entry_t *def =
+        maelys_datalog_predicate_registry_get(registry, *id);
+    if (!def) return MAELYS_ERR_INVALID_FIELD;
+    if (def->kind_flags & MAELYS_DATALOG_PRED_KIND_POLICY_FACT)
+        return MAELYS_ERR_FORBIDDEN;
+    return (def->kind_flags & MAELYS_DATALOG_PRED_KIND_EDB)
+        ? MAELYS_OK : MAELYS_ERR_INVALID_FIELD;
+}
+
 maelys_result_t maelys_datalog_edb_add_fact(maelys_datalog_internal_edb_t *edb,
                                             const char *predicate,
                                             const maelys_datalog_internal_term_t *terms,

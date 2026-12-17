@@ -14,6 +14,244 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   policies. Disabled source files are not read or hash-checked; enabled test-only
   policies require explicit permission for the entire manifest to load.
 
+## 0.28.0 — 2026-12-17
+
+### Added
+
+- C consumers can call `maelys_datalog_policy_validate_input_facts()` to check
+  a batch's predicate names, arities and EDB eligibility against one enabled
+  policy before insertion. The check is read-only and allocation-free.
+- Python EDB constructors accept `policy_index`, and JavaScript EDB options
+  accept `policyIndex`, for append validation. Python
+  `MaelysDatalogError.operation` identifies the binding operation when set.
+
+### Changed
+
+- JavaScript and Python reject undeclared predicates, mismatched arities,
+  and non-EDB predicates when facts are added to a buffer with a selected
+  policy. The sole enabled policy is selected implicitly. For multi-policy
+  sets, select the policy when creating the buffer to enable early rejection.
+  Buffered facts stay intact when a batch is rejected. Handle these errors at
+  append as well as solve. Append vocabulary errors index the supplied batch
+  from zero. See the
+  [Python migration instructions](bindings/python/README.md#migration-for-validation-at-append)
+  and [JavaScript EDB behavior](bindings/javascript/README.md#input-edb-validation).
+
+- Python caches the enabled-policy count per open ruleset, avoiding repeated
+  native count calls when creating an EDB (#231).
+
+### Fixed
+
+- JavaScript distinguishes non-finite or fractional numbers from integers
+  outside the safe `number` range. Indexed solve diagnostics identify the
+  zero-based position within the complete EDB (#229).
+
+### Python performance review — four accepted reports
+
+On 2026-12-16, David confirmed the four named reports below as the performance
+basis for this release. He asked to retain run 49912124948 as a complementary
+observation. The four original decisions and the reports' classifications
+are recorded below.
+
+#### First measurement on `e36ebb4`
+
+[Run 49359237731](https://github.com/maelys-dev/maelys-datalog/actions/runs/49359237731)
+measures `main` commit `e36ebb451679cd482df0930c03f010982f8c2e8d` (#231)
+against v0.27.1 `b1019f782e15ed95cc6f161dda71a16701c7c753` and the immutable
+v0.11.1 anchor `0f247a7c81ec4a297f35ccee2bf007344f72ac7e`.
+
+- Artifact: `python-performance-e36ebb451679cd482df0930c03f010982f8c2e8d`.
+- `report.json` SHA-256:
+  `8898bc8a09c17a6a8fc0319bbd1a276d22143c18d078b6d62a481fde937bf6c8`.
+
+The schema-4 report is release-eligible and keeps the status
+`review_required`. The three-request positive control is detected: all 64 warm
+total median/p95 rows are slower in both rounds. The informative v0.11.0
+historical control is also detected in this run. It neither replaces the
+positive control nor approves the candidate.
+
+The run has 186 raw A/A alert rows: 178 warm and 8 informative cold. After
+null screening, 154 rows require review: 105 against v0.27.1 and 49 against
+the anchor. Against v0.27.1, 32 of the 64 complete-request rows are a raw
+slowdown beyond their null envelope in at least one round, and these 11 in
+both:
+
+| Reference | Configuration / case / phase | Statistic | Round 1 | Round 2 | Null envelope |
+| --- | --- | --- | --- | --- | --- |
+| v0.27.1 | LARGE-Release/7-integer-solve/total | median | +3.04% | +1.91% | 1.88% |
+| v0.27.1 | LARGE-Release/93-integer-solve/total | median | +3.56% | +4.85% | 1.96% |
+| v0.27.1 | LARGE-Release/93-integer-solve/total | p95 | +2.91% | +3.71% | 2.41% |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/total | median | +3.94% | +2.03% | 1.64% |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/total | p95 | +3.50% | +1.80% | 1.29% |
+| v0.27.1 | LARGE-default/7-integer-solve/total | p95 | +2.81% | +4.80% | 1.88% |
+| v0.27.1 | LARGE-default/93-symbol-prepared/total | p95 | +2.27% | +1.55% | 0.85% |
+| v0.27.1 | SMALL-Release/7-integer-solve/total | median | +3.04% | +2.88% | 1.74% |
+| v0.27.1 | SMALL-Release/7-symbol-solve/total | median | +3.09% | +3.02% | 3.01% |
+| v0.27.1 | SMALL-Release/93-symbol-prepared/total | p95 | +4.01% | +4.18% | 3.74% |
+| v0.27.1 | SMALL-default/7-symbol-solve/total | median | +2.61% | +2.28% | 1.43% |
+
+Against the anchor, no complete-request row is beyond its envelope in both
+rounds, and one is in a single round.
+
+In the input phase, 41 of the 64 median/p95 rows against v0.27.1 and 22
+against the anchor are beyond their envelope in both rounds. Against v0.27.1,
+the median rows among them are +1.63% to +8.33% per round, and the Release
+complete-request medians are +0.08% to +4.85% per round. The benchmark adds
+every fact with `Edb.add_fact`, which now validates the predicate and arity at
+append (#230). Phases and totals are sampled in separate loops, so no per-call
+cost is derived here.
+
+Four rows against v0.27.1 outside the input phase and the totals are beyond
+their envelope in both rounds, by +0.05 to +0.96 µs per round. They are not
+attributed:
+
+| Reference | Configuration / case / phase | Statistic | Round 1 | Round 2 | Null envelope |
+| --- | --- | --- | --- | --- | --- |
+| v0.27.1 | LARGE-Release/93-symbol-prepared/solve | median | +1.51% | +1.34% | 1.02% |
+| v0.27.1 | SMALL-Release/7-symbol-solve/query | p95 | +3.30% | +2.84% | 1.95% |
+| v0.27.1 | SMALL-default/7-integer-solve/close | min | +3.26% | +4.15% | 2.73% |
+| v0.27.1 | SMALL-default/93-symbol-solve/close | min | +4.90% | +7.21% | 4.22% |
+
+Run 49169874294 measured `3361b419e1725b65843f1f820776578a4343620d` (#230),
+before #231 cached the policy count read at EDB creation; its `report.json`
+SHA-256 is
+`78c1f0ae26099f4aceccd98a33c21e3a7ae56f43692f02ebdd0cad19dfcf784b`. That run
+had 13 complete-request rows beyond their envelope in both rounds. Its
+LARGE-Release/7-integer-solve/total p95 row (+3.11%, +27.95%) does not recur
+here (−0.61%, −0.88%).
+
+David accepted the slowdowns observed in this named report on 2026-12-15,
+including the four unattributed phase rows, in exchange for rejecting invalid
+facts at append. This is a decision on this report, not an automatic
+attribution or a performance guarantee. A later
+runtime, binding, build or harness change before the release needs its own
+report and review.
+
+#### Second measurement on `026462d`
+
+[Run 49558065311, attempt 2](https://github.com/maelys-dev/maelys-datalog/actions/runs/49558065311/attempts/2)
+measures `026462d203bfee4dfd392248d862c9c202d57f44` against the same references.
+Only `CHANGELOG.md` differs from `e36ebb4`. The artifact is
+`python-performance-026462d203bfee4dfd392248d862c9c202d57f44`, with
+`report.json` SHA-256
+`9bdba3d93601be4791884c7c9a6ff09dbe4fed0cbdb06ab61428ea481c1c8fc8`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected across all 32 case and build
+combinations. After null screening, 138 rows require review, 105 against
+v0.27.1 and 33 against v0.11.1. Against v0.27.1, 36 of 64 complete-request
+rows trigger review in at least one round and 11 in both. Four of those 11
+also triggered in both rounds on `e36ebb4`. In the input phase, 31 of 64 rows
+trigger in both rounds, down from 41. Eight first-request alerts against
+v0.11.1 remain informative.
+
+Across both rounds, the Release complete-request median increases range from
++0.07% to +7.62% against v0.27.1. The upper end is the SMALL Release case with
+93 symbolic facts and a prepared session. Its median increases by +7.62% and
++2.88%, or +29.05 and +11.18 µs. The four previously recorded phase alerts
+outside input and total do not repeat in both rounds. Four other phase rows
+trigger in both rounds and remain unattributed. They include the SMALL
+default query p95 for 93 integer facts against v0.11.1, up +12.42% and
++11.56% (+2.15 and +1.97 µs), while that case's complete-request median is
+85.16 and 87.26 µs faster against the same reference.
+
+On 2026-12-16, David also accepted the slowdowns observed in this second
+report, including its unattributed phase results. The original review and
+the two reports' classifications remain part of the release record.
+
+#### Third measurement on `535f37d4`
+
+[Run 49861175981, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49861175981/attempts/1)
+measures `535f37d4de62b609e3451f67f8ce125155e23da0` against the same references.
+Only `CHANGELOG.md` differs from the two earlier measured commits. The artifact
+is `python-performance-535f37d4de62b609e3451f67f8ce125155e23da0`, with
+`report.json` SHA-256
+`966985e4def7343ff2b44d392285bc44cb052939eed9e9ed6f6df8e46605816c`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected across all 32 case and build
+combinations. After null screening, 142 rows require review, 100 against
+v0.27.1 and 42 against v0.11.1. Against v0.27.1, 34 of 64 complete-request
+rows exceed their envelope in at least one round and 18 in both, compared
+with 11 in both rounds in each earlier report. The two rows that exceed
+their envelope in both rounds of all three reports are the SMALL default
+and Release complete-request medians for a fresh solve with seven symbolic
+facts. In the input phase, 34 of 64 rows against v0.27.1 exceed their
+envelope in both rounds.
+
+Across both rounds, the Release complete-request median increases against
+v0.27.1 range from +0.70% to +6.78%. The LARGE Release fresh solve with
+93 integer facts increases by +5.84% and +6.78% (+21.0 and +24.2 µs).
+Against v0.11.1, two complete-request rows exceed their envelope in at least
+one round and one in both. That row is the LARGE Release complete-request
+p95 with seven symbolic facts and a prepared session, up +5.87% and +7.02%
+(+3.17 and +3.69 µs). The first round narrowly exceeds the matched null
+envelope. The two earlier reports measured small decreases on this row.
+The cause of the p95 increase remains undetermined.
+
+On 2026-12-16, David accepted the slowdowns observed in this third report,
+explicitly including the complete-request p95 against v0.11.1. The earlier
+decisions and all three reports' original classifications remain part of
+the release record.
+
+#### Fourth measurement on `44bda120`
+
+[Run 49873253204, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49873253204/attempts/1)
+measures `44bda1208c28807155464d3416923ff0f4386fe0` against the same references.
+Only `CHANGELOG.md` differs from the three earlier measured commits. This run
+used an AMD EPYC 7763 runner. The three earlier runs used Intel Xeon runners.
+The artifact is `python-performance-44bda1208c28807155464d3416923ff0f4386fe0`,
+with `report.json` SHA-256
+`8dd46ea94dd86c4a101d7e2b88c85512e5731ca7edf875f2efa3d3214094653b`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control is detected in all 32 case and build
+combinations. The informative v0.11.0 historical control is detected in
+fewer than all combinations. After null screening, 132 rows require review,
+103 against v0.27.1 and 29 against v0.11.1. Against v0.27.1, 32 of the 64
+complete-request rows exceed their envelope in at least one round and 15 in
+both. Four of those 15 did not exceed their envelope in both rounds in any
+earlier report. One is the LARGE default median with 93 integer facts and a
+prepared session, up +5.08% and +2.14% (+41.8 and +17.6 µs). In the input
+phase, 31 of 64 rows exceed their envelope in both rounds against v0.27.1.
+
+Against v0.11.1, one complete-request row exceeds its envelope in one round
+and none in both. The LARGE Release complete-request p95 with seven symbolic
+facts and a prepared session is within its envelope at +0.99% and −1.09%.
+Its increases of +5.87% and +7.02% on `535f37d4` remain recorded above.
+
+On 2026-12-16, David accepted the slowdowns observed in this fourth report.
+The earlier decisions and all four reports' original classifications remain
+part of the release record.
+
+#### Complementary observation on `82f5331d`
+
+[Run 49912124948, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/49912124948/attempts/1)
+measures `82f5331db794e24fb70db0e0eadf2393d6b94569` against the same references.
+Only `CHANGELOG.md` differs from the four earlier measured commits. This run
+used an Intel Xeon Platinum 8370C runner. The artifact is
+`python-performance-82f5331db794e24fb70db0e0eadf2393d6b94569`, with
+`report.json` SHA-256
+`df8741aa69fc6669bc798a5f666f7d41c5d0084c8ab4637fc1663bda55462e84`.
+
+The schema-4 report is release-eligible and retains `review_required`.
+The three-request positive control is detected in all 32 case and build
+combinations. After null screening, 145 rows require review, 115 against
+v0.27.1 and 30 against v0.11.1. Against v0.27.1, 20 of 64 complete-request
+rows exceed their envelope in both rounds. Fourteen of the 20 use 93 facts.
+Six did not exceed their envelope in both rounds in any earlier report,
+all in the default build mode. In the input phase, 29 of 64 rows exceed
+their envelope in both rounds, and the solve phase has six such rows.
+Phases and complete requests are measured in separate loops.
+
+Against v0.11.1, no complete-request row exceeds its envelope in both rounds.
+The LARGE Release complete-request p95 with seven symbolic facts and a
+prepared session is within its envelope at −0.66% and −1.10%. The observation
+on `535f37d4` remains in the record above.
+
+David designated this run as a complementary observation. The release
+decision covers the four named reports above.
+
 ## 0.27.1 — 2026-11-07
 
 ### Added
