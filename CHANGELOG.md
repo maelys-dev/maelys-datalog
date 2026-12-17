@@ -58,14 +58,19 @@ No complete-request row exceeds its envelope against v0.11.1.
 
 Against v0.28.0, median `solve` time increased by 5.77% to 7.60% (about
 14–17 µs) in both rounds across all four SMALL-default cases at 93 facts.
-The matched null envelopes were 0.29% to 0.63%. In SMALL-Release the same
-`solve` medians decreased, mostly by about 5% to 7%. One round had a
-23.85% null envelope. The published Python wheels use Release builds.
+The matched null envelopes were 0.29% to 0.63%. The `solve` median also
+exceeded its envelope in both rounds in three of the four LARGE-default
+cases at 93 facts (+1.39% to +2.46%) and in the SMALL-default prepared case
+with seven integers (+2.07% and +1.61%). In SMALL-Release the 93-fact
+`solve` medians decreased, mostly by about 5% to 7%. The prepared 93-integer
+case had a 23.85% null envelope and measured −5.48% and −15.82%. The
+published Python wheels use Release builds.
 
 On 2026-12-17, David Bromberg accepted the observed differences in this
-named Intel report for 0.28.1, including the SMALL-default `solve` and
-complete-request slowdowns. The acceptance applies to the report above
-and preserves its original classification.
+named Intel report for 0.28.1, including the SMALL-default and LARGE-default
+`solve` slowdowns listed above and the complete-request slowdowns. The
+acceptance applies to the report above and preserves its original
+classification.
 
 #### Complementary AMD replay
 
