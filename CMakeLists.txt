@@ -199,6 +199,10 @@ if(BUILD_TESTING)
     target_compile_options(test_input_edb_alloc PRIVATE -UNDEBUG)
     target_link_libraries(test_input_edb_alloc PRIVATE maelys_datalog)
     add_test(NAME input_edb_allocation_contract COMMAND test_input_edb_alloc)
+    add_executable(test_input_validation tests/test_maelys_datalog_input_validation.c)
+    target_compile_options(test_input_validation PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(test_input_validation PRIVATE maelys_datalog)
+    add_test(NAME input_validation COMMAND test_input_validation)
     # Instrument all engine translation units, not only the public wrapper.
     add_library(maelys_allocation_guard STATIC ${ENGINE_SRCS} ${NATIVE_SRCS} ${STANDARD_SRCS})
     target_include_directories(maelys_allocation_guard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

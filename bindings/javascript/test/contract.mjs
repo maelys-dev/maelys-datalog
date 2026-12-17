@@ -73,6 +73,39 @@ for (const runtime of runtimes) {
     const rules = engine.loadInlineRuleset('js_common', 'test', 'allow(X) :- seed(X), not(blocked(X)).');
     return { engine, rules, edb: rules.edb(options) };
   }
+  test(`${runtime}: bound EDB rejects an invalid append atomically`, async t => {
+    const engine = await Engine.create({ profile });
+    t.after(() => engine.close());
+    engine.registerDomain('early_input', [
+      P.edb('seed', 1), P.policyFact('fixed', 1), P.idbQuery('out', 1),
+    ]);
+    const rules = engine.loadInlineRuleset('early_input', 'early', 'fixed(1). out(X) :- seed(X).');
+    const edb = rules.edb();
+    edb.addFact('seed', ['keep']);
+    const before = edb.usage;
+    for (const [bad, expected, reason] of [
+      [f('missing', 'x'), S.INVALID_FIELD, 'unknown predicate'],
+      [f('seed', 'x', 'y'), S.INVALID_FIELD, 'expects 1 arguments'],
+      [f('fixed', 1), S.FORBIDDEN, 'policy-fact predicate'],
+      [f('out', 1), S.INVALID_FIELD, 'not an EDB predicate'],
+    ]) {
+      const check = index => error => {
+        assert.match(error.message, /^addFacts:/);
+        assert.match(error.diagnostic.hint, /^No facts were appended\./);
+        assert.match(error.diagnostic.message, new RegExp(`at index ${index}:.*${reason}`));
+        return status(expected)(error);
+      };
+      assert.throws(() => edb.addFact(bad.predicate, bad.terms), check(0));
+      assert.throws(() => edb.addFacts([f('seed', 'discard'), bad]), check(1));
+      assert.deepEqual(edb.usage, before);
+    }
+    edb.addFact('seed', ['retry']);
+    const result = rules.solve(edb);
+    assert.equal(result.containsFact('out', ['keep']), true);
+    assert.equal(result.containsFact('out', ['retry']), true);
+    assert.equal(result.containsFact('out', ['discard']), false);
+    result.close();
+  });
   test(`${runtime}: optional allocator service is not exposed by the binding`, async t => {
     const {rules}=await basic(t);
     const fixed=rules.prepare(), identity=fixed.executionFingerprint;
@@ -255,6 +288,40 @@ for (const runtime of runtimes) {
       return error.status === S.PAYLOAD_TOO_LARGE;
     });
   });
+  test(`${runtime}: solve reports an index in the entire input EDB`, async t => {
+    const { engine, rules, edb } = await basic(t);
+    const limit = engine.limits.maxFactsPerPred;
+    edb.addFact('seed', [0]);
+    edb.addFacts(Array.from({ length: limit }, (_, i) => f('seed', i + 1)));
+    const before = edb.usage;
+    assert.equal(before.facts, limit + 1);
+    const checkError = error => {
+      assert.equal(error.diagnostic.phase, 'input');
+      assert.equal(error.diagnostic.message,
+        `Invalid fact at index ${limit} (seed): per-predicate fact limit ${limit} reached.`);
+      assert.match(error.message, /Index is zero-based within the input EDB\./);
+      return status(S.PAYLOAD_TOO_LARGE)(error);
+    };
+    assert.throws(() => rules.solve(edb), checkError);
+    const session = rules.prepare();
+    assert.throws(() => session.solve(edb), checkError);
+    session.close();
+    assert.deepEqual(edb.usage, before);
+  });
+  test(`${runtime}: fractional numbers and unsafe integers get different messages`, async t => {
+    const { rules, edb } = await basic(t);
+    assert.throws(() => edb.addFact('seed', [1.5]), {
+      name: 'RangeError', message: 'Expected a finite integer number'
+    });
+    assert.throws(() => edb.addFact('seed', [Number.MAX_SAFE_INTEGER + 1]), {
+      name: 'RangeError', message: 'Use bigint for integers outside the exact number range'
+    });
+    assert.equal(edb.count, 0);
+    edb.addFact('seed', [9007199254740992n]);
+    const result = rules.solve(edb);
+    assert.equal(result.containsFact('allow', [9007199254740992n]), true);
+    result.close();
+  });
   test(`${runtime}: failed solve is retryable and diagnostics are immutable snapshots`, async t => {
     const { engine, rules, edb } = await basic(t);
     let saved;
@@ -262,7 +329,10 @@ for (const runtime of runtimes) {
       saved = error.diagnostic; return error.status !== 0 && Boolean(saved.message);
     });
     const text = saved.message;
-    edb.addFact('missing', ['alice']); assert.throws(() => rules.solve(edb)); assert.equal(edb.count, 1);
+    edb.addFacts(Array.from({ length: engine.limits.maxFactsPerPred + 1 }, (_, i) => f('seed', i)));
+    const before = edb.usage;
+    assert.throws(() => rules.solve(edb), status(S.PAYLOAD_TOO_LARGE));
+    assert.deepEqual(edb.usage, before);
     edb.clear(); edb.addFacts([f('seed', 'alice'), f('seed', 'bob'), f('blocked', 'bob')]);
     const result = rules.solve(edb);
     assert.equal(result.containsFact('allow', ['never-interned']), false);
@@ -331,9 +401,40 @@ for (const runtime of runtimes) {
         assert.equal(rules.fingerprint,
           '27a75b9d3186b42378465a7ced53f4da1465eb92a83a293594635213db667d31');
         assert.throws(() => rules.prepare({ policyIndex: 0 }));
+        const edb = rules.edb();
+        edb.addFact('seed', [1]);
+        assert.equal(edb.count, 1);
+        assert.throws(() => rules.edb({ policyIndex: 0 }), status(S.NOT_FOUND));
         rules.close();
       }
     }
+  });
+  test(`${runtime}: EDB append validation selects one policy in a multi-policy set`, async t => {
+    const engine = await Engine.create({ profile }); t.after(() => engine.close());
+    const names = ['first', 'second'];
+    for (const name of names)
+      engine.registerDomain(name, [P.edb(name, 1), P.idbQuery('out', 1)]);
+    const bundle = names.map(name => ({ policyId: name, source: `out(X) :- ${name}(X).` }));
+    const policies = bundle.map(({ policyId, source }) => ({
+      policy_id: policyId, domain: policyId, file: policyId + '.dl',
+      sha256: createHash('sha256').update(source).digest('hex'), mode: 'enforce', enabled: true,
+      description: policyId, queries: [{ name: 'out', arity: 1 }],
+    }));
+    const manifest = JSON.stringify({ policy_set_id: 'pair', policy_set_version: '1',
+      manifest_version: '1', default_profile: 'enforce', created_for: 'test',
+      strict_loading: true, fail_closed: true, capabilities: [], policies });
+    const rules = engine.loadManifest({ text: manifest, policies: bundle });
+    const selected = rules.edb({ policyIndex: 1 });
+    assert.throws(() => selected.addFact('first', [1]), status(S.INVALID_FIELD));
+    assert.equal(selected.count, 0);
+    for (const edb of [rules.edb(), selected]) {
+      edb.addFact('second', [42]);
+      assert.throws(() => rules.solve(edb, { policyIndex: 0 }), status(S.INVALID_FIELD));
+      const result = rules.solve(edb, { policyIndex: 1 });
+      assert.equal(result.containsFact('out', [42]), true);
+      result.close();
+    }
+    assert.throws(() => rules.edb({ policyIndex: 2 }), status(S.NOT_FOUND));
   });
   test(`${runtime}: in-memory manifests verify hashes, flags and policy selection`, async t => {
     const { engine } = await basic(t);

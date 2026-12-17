@@ -15,6 +15,11 @@ extern "C" {
 
 typedef struct maelys_datalog_prepared_session maelys_datalog_internal_prepared_session_t;
 
+maelys_result_t maelys_datalog_check_input_predicate(
+    const maelys_datalog_predicate_registry_t *registry,
+    const maelys_datalog_fact_t *fact, size_t index,
+    maelys_datalog_predicate_id_t *pid, char *message, size_t message_capacity);
+
 /* Prepared sessions are deliberately thread-confined. Distinct sessions are
  * independent, but callers must not invoke operations concurrently on the
  * same session. The implementation adds no shared mutable global state. */

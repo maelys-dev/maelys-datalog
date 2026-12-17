@@ -97,15 +97,15 @@ class PythonBindingTest(unittest.TestCase):
             first.close()
             self.assertTrue(second.contains_fact("allow", ["bob", "roadmap.pdf"]))
 
-    def test_native_input_error_is_deferred_to_solve(self):
+    def test_unknown_predicate_is_rejected_at_append(self):
         with binding.Engine() as engine:
             domain = "python_document_access"
             engine.register_domain(domain, predicates(binding))
             ruleset = engine.load_inline_ruleset(domain, "documents.main", POLICY)
             edb = ruleset.edb()
-            edb.add_fact("undeclared", ["alice"])
             with self.assertRaisesRegex(binding.MaelysDatalogError, "index 0: unknown predicate undeclared/1"):
-                ruleset.solve(edb)
+                edb.add_fact("undeclared", ["alice"])
+            self.assertEqual(len(edb), 0)
 
     def test_batch_matches_single_adds_and_counts_nonqueryable_derivations(self):
         with binding.Engine() as engine:
@@ -168,13 +168,13 @@ class PythonBindingTest(unittest.TestCase):
             engine.register_domain(domain, predicates(binding))
             ruleset = engine.load_inline_ruleset(domain, "documents.main", POLICY)
             edb = ruleset.edb()
-            edb.add_facts([("user", ["alice"]), ("owns", ["alice", "doc", "extra"])])
             with self.assertRaises(binding.MaelysDatalogError) as caught:
-                ruleset.solve(edb)
+                edb.add_facts([("user", ["alice"]), ("owns", ["alice", "doc", "extra"])])
             self.assertEqual(caught.exception.code, -2)
             self.assertEqual(caught.exception.message,
                              "Invalid fact at index 1: owns expects 2 arguments, received 3.")
             self.assertIn("zero-based", caught.exception.hint)
+            self.assertEqual(len(edb), 0)
 
     def test_limits_are_native_and_capacity_errors_are_causal(self):
         with binding.Engine() as engine:
@@ -226,10 +226,8 @@ class PythonBindingTest(unittest.TestCase):
                 len(edb)
             result.close()
             retry = ruleset.edb()
-            retry.add_fact("not_in_domain", ["alice"])
             with self.assertRaises(binding.MaelysDatalogError):
-                ruleset.solve(retry)
-            retry.clear()
+                retry.add_fact("not_in_domain", ["alice"])
             self.assertEqual(len(retry), 0)
             retry.add_facts(FACTS)
             with ruleset.solve(retry) as result:

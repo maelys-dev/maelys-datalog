@@ -246,6 +246,7 @@ class FacadeTest(unittest.TestCase):
             "input_edb_storage_requirements": "CFFI caller-owned storage utility",
             "input_edb_init": "CFFI caller-owned storage utility",
             "input_edb_add_facts": "Edb.add_facts", "input_edb_count": "len(edb)",
+            "policy_validate_input_facts": "Edb append validation for a selected policy",
             "input_edb_view": "CFFI only: borrowed ordered input view; no Python window API",
             "input_edb_text_usage": "CFFI only: interned input text occupancy/capacity",
             "input_edb_clear": "Edb.clear", "input_edb_free": "Edb.close",
@@ -349,8 +350,15 @@ class FacadeTest(unittest.TestCase):
     def test_failed_batch_preserves_session_and_diagnostic(self):
         rules = self.policy()
         with rules.prepare() as session:
+            edb = rules.edb()
+            # Exercise the permissive C insertion path and the solve guard.
+            value = binding.ffi.new("maelys_datalog_value_t[2]")
+            for term in value:
+                term.kind = binding.lib.MAELYS_DATALOG_VALUE_INTEGER
+            self.assertEqual(binding.lib.maelys_datalog_input_edb_add_fact(
+                edb._edb, b"seed", value, 2, binding.ffi.NULL), 0)
             with self.assertRaises(MaelysDatalogError) as failure:
-                session.solve(inputs(rules, ("seed", ["wrong", "arity"])))
+                session.solve(edb)
             error = failure.exception
             self.assertEqual(error.code, error.status)
             self.assertEqual(error.diagnostic.source, 2)
