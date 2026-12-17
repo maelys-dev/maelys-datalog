@@ -65,7 +65,7 @@ class CountTest(unittest.TestCase):
                     with self.assertRaises(MaelysDatalogError) as caught:
                         prepared.solve(invalid)
                     d = caught.exception.diagnostic
-                    self.assertEqual(d.message, "aggregate_domain_error")
+                    self.assertEqual(d.message, "aggregate projection requires integer values")
                     self.assertEqual((d.predicate, d.field, d.term_index, d.limit), ("event", op, 2, 2147483647))
                     self.assertEqual(d.token, "true" if bad is True else str(bad))
                     self.assertTrue(d.present & 256)

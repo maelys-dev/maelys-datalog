@@ -103,6 +103,7 @@ typedef enum {
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_HEAD,
     /* Historical code name: also covers arithmetic expressions and not().
      * The message identifies the rejected use of the anonymous variable. */
+    /* Also reports anonymous variables in not(); retained code identity. */
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_COMPARISON,
     MAELYS_DATALOG_DIAG_PARSER_ANONYMOUS_VARIABLE_IN_FACT,
     MAELYS_DATALOG_DIAG_PARSER_TOO_MANY_VARIABLES,
@@ -414,7 +415,12 @@ MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_policy_load_inline(
     maelys_datalog_policy_t **out_policy,
     maelys_datalog_diagnostic_t *out_diagnostic);
 
-/* flags is a set of independent permissions, not ordered strict/permissive modes:
+/* Manifest strict_loading and fail_closed are required boolean fields reserved
+ * for compatibility; either boolean value has no effect. Loading is always
+ * atomic: an invalid enabled policy rejects the entire manifest. Disabled policy
+ * entries still need their required metadata names/types, but their source files
+ * are not read and their SHA-256 values are not verified.
+ * flags is a set of independent permissions, not ordered strict/permissive modes:
  * - ALLOW_NONE: no optional permissions. An enabled test_only entry fails the
  *   entire load with FORBIDDEN, rather than being silently skipped.
  * - ALLOW_TEST_ONLY: admit such entries for normal evaluation; this is not a

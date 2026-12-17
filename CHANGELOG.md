@@ -9,9 +9,21 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- Solver diagnostics use readable messages and actionable hints, identify the
+  derivation-round capacity, and clarify arithmetic overflow without changing
+  diagnostic codes or statuses. Unsafe-variable diagnostics identify the source
+  name and position; stratification failures point to the responsible rule.
+  Arithmetic comparisons are documented as checks that never bind variables.
 - Populate structured capacity details for input EDB string/text and raw batch
   failures, including Python's bounded staging rejection. Clarify Python domain
   re-registration conflicts and document result leases and fingerprint coverage.
+
+### Clarified
+
+- Manifest `strict_loading` and `fail_closed` are required, reserved booleans
+  without behavioral effect: every load is atomic and rejects invalid enabled
+  policies. Disabled source files are not read or hash-checked; enabled test-only
+  policies require explicit permission for the entire manifest to load.
 
 ## 0.28.0 — 2026-12-17
 

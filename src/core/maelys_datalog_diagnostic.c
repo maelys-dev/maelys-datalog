@@ -5,9 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
-_Static_assert(offsetof(maelys_datalog_internal_diagnostic_t, limit_kind) + 1u <=
+_Static_assert(offsetof(maelys_datalog_internal_diagnostic_t, unsafe_alternative) + 1u <=
                offsetof(maelys_datalog_internal_diagnostic_t, line),
-               "bound identity occupies the pre-existing alignment gap");
+               "diagnostic metadata fits the pre-existing alignment gap");
 _Static_assert(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED <= UINT8_MAX,
                "compact bound identity must fit");
 
@@ -194,7 +194,32 @@ void maelys_datalog_copy_solve_diagnostic(maelys_datalog_diagnostic_t *out,
     };
     out->code = (unsigned)in->category < sizeof(codes)/sizeof(codes[0]) ? codes[in->category] : MAELYS_DATALOG_DIAG_SOLVE_INTERNAL_ERROR;
     snprintf(out->phase, sizeof(out->phase), "solve");
-    snprintf(out->message, sizeof(out->message), "%s", maelys_datalog_solve_diagnostic_category_name(in->category));
+    static const char *const messages[] = {
+        "operation rejected", "evaluation exceeds derivation round limit",
+        "derived facts exceed capacity limit", "comparison operands are invalid",
+        "filter evaluation failed", "input fact is malformed",
+        "input fact collection is malformed", "solver state is invalid",
+        "solver argument is invalid", "internal solver failure",
+        "aggregate projection requires integer values", "aggregate sum exceeds integer range"
+    };
+    static const char *const hints[] = {
+        "check the operation arguments and current session state",
+        "reduce the number of derivation rounds required to reach a fixed point",
+        "reduce derived facts or use an admitted larger capacity",
+        "use compatible operand kinds and bind comparison variables first",
+        "check filter inputs and patterns and the admitted filter-cost capacity",
+        "check the predicate, arity and term kinds of each input fact",
+        "provide a valid bounded input fact collection",
+        "use a live session and release outstanding result leases before reuse",
+        "check solver arguments and input storage requirements",
+        "report the failing policy and inputs with this diagnostic",
+        "project only integers in the supported integer range",
+        "reduce projected values so their distinct-fact sum stays in range"
+    };
+    size_t category = (unsigned)in->category < sizeof(messages)/sizeof(messages[0])
+        ? (size_t)in->category : MAELYS_DATALOG_SOLVE_DIAG_INTERNAL_ERROR;
+    snprintf(out->message, sizeof(out->message), "%s", messages[category]);
+    snprintf(out->hint, sizeof(out->hint), "%s", hints[category]);
     const maelys_datalog_predicate_entry_t *pred = ruleset ? maelys_datalog_predicate_registry_get(&ruleset->registry, in->predicate_id) : NULL;
     if (pred) {
         out->present |= MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
@@ -228,13 +253,18 @@ void maelys_datalog_copy_solve_diagnostic(maelys_datalog_diagnostic_t *out,
         return; /* The compact aggregate payload aliases the other error sections. */
     }
     if (in->category == MAELYS_DATALOG_SOLVE_DIAG_MAX_DEPTH) {
-        snprintf(out->message, sizeof(out->message), "recursive evaluation exceeds iteration depth limit");
-        snprintf(out->hint, sizeof(out->hint), "reduce the number of recursive derivation rounds required to reach a fixed point");
+        snprintf(out->message, sizeof(out->message), "evaluation exceeds derivation round limit");
+        snprintf(out->hint, sizeof(out->hint), "reduce the number of derivation rounds required to reach a fixed point");
     }
     const int filter_budget = in->category == MAELYS_DATALOG_SOLVE_DIAG_FILTER_ERROR;
     if (!filter_budget && in->depth_limit) {
         out->present |= MAELYS_DATALOG_DIAGNOSTIC_DEPTH;
         out->depth = in->depth; out->depth_limit = in->depth_limit;
+        if (in->category == MAELYS_DATALOG_SOLVE_DIAG_MAX_DEPTH) {
+            out->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY;
+            out->observed_count = in->depth; out->limit = in->depth_limit;
+            out->limit_kind = MAELYS_DATALOG_LIMIT_MAX_DEPTH;
+        }
     }
     size_t count = filter_budget ? in->filter_count_observed : in->count_observed;
     size_t limit = filter_budget ? in->filter_capacity : in->capacity;
@@ -251,11 +281,13 @@ void maelys_datalog_copy_solve_diagnostic(maelys_datalog_diagnostic_t *out,
     if (in->category == MAELYS_DATALOG_SOLVE_DIAG_COMPARISON_TYPE_ERROR) {
         out->present |= MAELYS_DATALOG_DIAGNOSTIC_COMPARISON;
         out->comparison_result = in->compare_result;
+        if (in->compare_result == MAELYS_DATALOG_COMPARE_ARITH_OVERFLOW)
+            snprintf(out->hint, sizeof(out->hint), "reduce arithmetic operands to avoid overflow of the supported integer range");
         const char *message = in->compare_result == MAELYS_DATALOG_COMPARE_ARITH_OVERFLOW
             ? "arithmetic overflow" : in->compare_result == MAELYS_DATALOG_COMPARE_INVALID_KIND
             ? "comparison operands have different kinds"
             : in->compare_result == MAELYS_DATALOG_COMPARE_INVALID_ORDINAL_TYPE
-            ? "ordering requires integer operands" : "comparison_type_error";
+            ? "ordering requires integer operands" : "comparison operands are invalid";
         snprintf(out->message, sizeof(out->message), "%s", message);
         out->lhs_kind = in->lhs_kind; out->rhs_kind = in->rhs_kind;
         out->comparison_op = in->comparison_op; out->term_index = in->term_index;
