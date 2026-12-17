@@ -35,7 +35,14 @@ export interface SessionOptions {
   capacities?: CapacityOptions;
 }
 /** Bounds for the reusable input buffer; independent of session quotas. */
-export interface EdbOptions { factCapacity?: number; textCapacity?: number }
+export interface EdbOptions {
+  factCapacity?: number;
+  textCapacity?: number;
+  /** Select the zero-based enabled policy index for append validation. The sole
+   * enabled policy is implicit. Omitting the index on an empty or multi-policy
+   * set defers vocabulary validation to solve. Solve selects its own policy. */
+  policyIndex?: number;
+}
 /** Fixed retained-input storage, opt-in before a session's first solve.
  * Omitted factCapacity defaults to E; omitted batch capacities to factCapacity.
  * symbols extends the immutable program vocabulary. Zero capacities are legal. */
@@ -161,18 +168,24 @@ export class Ruleset implements Disposable {
   edb(options?: EdbOptions): Edb;
   /** Prepare reusable fixed session storage for one selected policy. */
   prepare(options?: SessionOptions): Session;
-  /** Solve once; closing the result also closes its private session. */
+  /** Solve with the selected policy. Input indices refer to the entire EDB.
+   * Closing the result also closes its private session. */
   solve(edb: Edb, options?: SessionOptions): SolveResult;
   close(): void;
   [Symbol.dispose](): void;
 }
-/** Reusable facts tied to one ruleset; a successful solve freezes append/clear. */
+/** Reusable facts tied to one ruleset. Each solve checks the complete EDB
+ * against the policy selected for execution and checks solve-time capacities.
+ * A failed solve leaves all facts in the EDB. A successful solve freezes
+ * append and clear until reset, even if a later solve fails. */
 export class Edb implements Disposable {
   private constructor();
   readonly count: number;
   readonly usage: Readonly<EdbUsage>;
+  /** Append one fact using the same checks as addFacts. */
   addFact(predicate: string, terms: readonly InputValue[]): void;
-  /** Append a staged batch atomically; failure preserves the existing input. */
+  /** Validate fact shape, value types, and EDB fact/text capacities, then
+   * append atomically. A failed append preserves the existing input. */
   addFacts(facts: Iterable<Fact>): void;
   /** Clear mutable input without releasing its storage. */
   clear(): void;
@@ -190,7 +203,8 @@ export class Session implements Disposable {
   /** Attach retained input before the first successful solve. Ordinary solve
    * is unavailable while attached. Storage is allocated by the binding. */
   inputs(options?: InputOptions): SessionInputs;
-  /** Solve an EDB from the same ruleset; release the previous result first. */
+  /** Solve an EDB from the same ruleset. Release the previous result first.
+   * Input indices refer to the entire EDB. */
   solve(edb: Edb): SolveResult;
   close(): void;
   [Symbol.dispose](): void;

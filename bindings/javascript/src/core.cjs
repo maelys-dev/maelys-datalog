@@ -31,7 +31,10 @@ function u32(value, name) {
 }
 function integer(value) {
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) throw new RangeError('Use bigint for integers outside the exact number range');
+    if (!Number.isSafeInteger(value)) {
+      if (!Number.isInteger(value)) throw new RangeError('Expected a finite integer number');
+      throw new RangeError('Use bigint for integers outside the exact number range');
+    }
     value = BigInt(value);
   }
   if (value < INT64_MIN || value > INT64_MAX) throw new RangeError('Integer outside signed int64 range');
@@ -115,7 +118,14 @@ function invoke(engine, operation, op, words = [], text = new Uint8Array()) {
   const s = states.get(engine);
   if (!s || s.type !== 'Engine' || s.closed) throw invalidState('Engine is closed');
   const response = s.transport.call(op, Uint32Array.from(words), text);
-  if (response.status) throw new MaelysDatalogError(operation, response.status, diagnostic(response));
+  if (response.status) {
+    const detail = diagnostic(response);
+    const error = new MaelysDatalogError(operation, response.status, detail);
+    // Only the EDB solve command interprets the index as a buffer position.
+    if (op === 15 && detail.phase === 'input' && /^Invalid fact at index \d+\b/.test(detail.message))
+      error.message += ' Index is zero-based within the input EDB.';
+    throw error;
+  }
   return response;
 }
 function initialize(object, token, type, parent, id, kind) {
@@ -252,11 +262,13 @@ class Ruleset {
   constructor(token, engine, id) { initialize(this, token, 'Ruleset', engine, id, 1); }
   get policyCount() { const s = live(this, 'Ruleset'); return invoke(s.engine, 'policyCount', 7, [s.id]).words[0]; }
   get fingerprint() { const s = live(this, 'Ruleset'); return invoke(s.engine, 'fingerprint', 11, [1, s.id]).text; }
-  edb({ factCapacity, textCapacity } = {}) {
+  edb({ factCapacity, textCapacity, policyIndex } = {}) {
     const s = live(this, 'Ruleset'), limits = s.engine.limits;
     const capacity = factCapacity === undefined ? limits.maxEdbFacts : u32(factCapacity, 'factCapacity');
     const text = textCapacity === undefined ? limits.inputEdbTextBytes : u32(textCapacity, 'textCapacity');
-    const id = invoke(s.engine, 'edb', 8, [s.id, capacity, text]).words[0];
+    const words = [s.id, capacity, text];
+    if (policyIndex !== undefined) words.push(u32(policyIndex, 'policyIndex'));
+    const id = invoke(s.engine, 'edb', 8, words).words[0];
     const edb = new Edb(secret, this, id); states.get(edb).capacity = capacity; return edb;
   }
   prepare({ policyIndex = 0, requiredCapabilities = 0n, workLimit = 0n, explanations = 0, capacities = {} } = {}) {

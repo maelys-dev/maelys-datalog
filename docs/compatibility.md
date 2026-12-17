@@ -153,6 +153,33 @@ specified prepared paths. External providers and callbacks must establish their
 own guarantees; ABI compatibility alone does not establish zero allocation,
 performance or support for every window operation.
 
+### Compatibility decision for input validation at append
+
+The 0.22.0 Python contract reported vocabulary errors at solve. On
+2026-12-13, David Bromberg approved early rejection in the JavaScript and
+Python bindings for [#230](https://github.com/maelys-dev/maelys-datalog/pull/230).
+With a selected append policy, an undeclared predicate, wrong declared arity or
+ineligible EDB predicate now rejects the whole batch before it enters the
+buffer. The sole enabled policy
+is selected automatically. For multiple enabled policies,
+`edb(policy_index=i)` in Python and `edb({ policyIndex: i })` in JavaScript
+select an append policy explicitly. An empty or multi-policy set without an
+explicit selection defers vocabulary validation to solve.
+
+Applications that handle input errors around solve must also handle them at
+append. The append vocabulary diagnostic indexes the submitted batch from
+zero. A rejected batch leaves earlier facts in the buffer and a mutable EDB
+accepts a corrected batch directly. Solve still validates against the policy
+selected for execution and enforces its quotas. Indexed solve input errors
+refer to the entire buffer. See the
+[Python migration instructions](../bindings/python/README.md#migration-for-validation-at-append)
+and [JavaScript EDB behavior](../bindings/javascript/README.md#input-edb-validation).
+
+The additive C entry point `maelys_datalog_policy_validate_input_facts()`
+checks a batch against one enabled policy without storing it or allocating.
+C EDB append remains policy-independent. The backend ABI and existing C
+entry point signatures remain unchanged.
+
 ## Additive evolution after the freeze
 
 For the frozen record families and negotiated ABIs, later releases preserve

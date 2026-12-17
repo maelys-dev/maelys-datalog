@@ -194,12 +194,14 @@ class Diagnostic:
 
 class MaelysDatalogError(RuntimeError):
     def __init__(self, code: int, message: str, hint: str = "",
-                 *, diagnostic: Diagnostic | None = None) -> None:
+                 *, diagnostic: Diagnostic | None = None,
+                 operation: str | None = None) -> None:
         self.code = code
         self.status = code
         self.message = message
         self.hint = hint
         self.diagnostic = diagnostic or Diagnostic()
+        self.operation = operation
         super().__init__(f"{message} ({code})" + (f": {hint}" if hint else ""))
 
 
@@ -219,11 +221,11 @@ def _check(status: int, step: str, diagnostic=None) -> None:
         int(status), ("unknown query symbol: " + detail.message
                       if detail.phase == "explanation" and status == lib.MAELYS_DATALOG_STATUS_NOT_FOUND
                       else detail.message or f"{step}: {_text(lib.maelys_datalog_status_name(status))}"),
-        detail.hint, diagnostic=detail,
+        detail.hint, diagnostic=detail, operation=step,
     )
 
 
-def _input_batch_capacity_error(observed: int, limit: int) -> MaelysDatalogError:
+def _input_batch_capacity_error(observed: int, limit: int, operation: str) -> MaelysDatalogError:
     # Error-only helper: do not add local slots or setup to successful add_facts.
     message = "Input batch exceeds the EDB fact limit (before deduplication)"
     hint = "No facts from this batch were appended; reduce the batch and retry."
@@ -234,7 +236,7 @@ def _input_batch_capacity_error(observed: int, limit: int) -> MaelysDatalogError
         present=int(lib.MAELYS_DATALOG_DIAGNOSTIC_CAPACITY),
         observed_count=observed, limit=limit,
         limit_kind=int(lib.MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS),
-        message=message, hint=hint))
+        message=message, hint=hint), operation=operation)
 
 
 def _name(value: str, label: str) -> bytes:
@@ -342,7 +344,8 @@ class Engine:
                 hint = "Reuse the registered declaration or choose a different domain name."
                 raise MaelysDatalogError(int(status), message, hint, diagnostic=Diagnostic(
                     status=int(status), code=int(lib.MAELYS_DATALOG_DIAG_OPERATION_REJECTED),
-                    phase="register", domain=name, message=message, hint=hint))
+                    phase="register", domain=name, message=message, hint=hint),
+                    operation="register domain")
             _check(status, "register domain")
             _REGISTERED_DOMAIN_NAMES.add(domain_key)
 
@@ -446,10 +449,15 @@ class Ruleset:
     def __init__(self, engine: Engine, policy) -> None:
         self._engine = engine
         self._policy = policy
+        # The number of enabled policies is fixed when the ruleset is loaded.
+        self._policy_count: int | None = None
         self._closed = False
         self._results: list[SolveResult] = []
         self._sessions: list[Session] = []
         self._edbs: list[Edb] = []
+        # Each loaded policy has a frozen registry. Only successful (name,
+        # arity) pairs are shared, never buffered facts or capacity decisions.
+        self._validated_inputs: dict[int, set[tuple[str, int]]] = {}
 
     def _require_open(self) -> None:
         self._engine._require_open()
@@ -459,9 +467,12 @@ class Ruleset:
     @property
     def policy_count(self) -> int:
         self._require_open()
-        out = ffi.new("size_t *")
-        _check(lib.maelys_datalog_policy_count(self._policy, out), "count policies")
-        return int(out[0])
+        count = self._policy_count
+        if count is None:
+            out = ffi.new("size_t *")
+            _check(lib.maelys_datalog_policy_count(self._policy, out), "count policies")
+            count = self._policy_count = int(out[0])
+        return count
 
     def reads_predicate(self, name: str, arity: int, policy_index: int = 0) -> bool:
         """Read cached structural body use; no native session is created."""
@@ -510,9 +521,11 @@ class Ruleset:
         _check(lib.maelys_datalog_policy_fingerprint(self._policy, out), "policy fingerprint")
         return _text(out)
 
-    def edb(self, *, fact_capacity: int | None = None, text_capacity: int | None = None) -> Edb:
+    def edb(self, *, fact_capacity: int | None = None, text_capacity: int | None = None,
+            policy_index: int | None = None) -> Edb:
         self._require_open()
-        return Edb(self, fact_capacity=fact_capacity, text_capacity=text_capacity)
+        return Edb(self, fact_capacity=fact_capacity, text_capacity=text_capacity,
+                   policy_index=policy_index)
 
     def prepare(self, policy_index: int = 0, *, required_capabilities: int = 0,
                 work_limit: int = 0, explanations: ExplanationKind | int = 0,
@@ -599,6 +612,7 @@ class Ruleset:
             edb.close()
         _check(lib.maelys_datalog_policy_free(self._policy), "free policy")
         self._policy = ffi.NULL
+        self._validated_inputs.clear()
         self._closed = True
         self._engine._rulesets.remove(self)
 
@@ -907,12 +921,25 @@ class SessionInputs:
 
 
 class Edb:
-    """Owned native input buffer. Domain validation remains a solve operation."""
+    """Owned native input buffer with optional policy validation at append."""
 
     def __init__(self, ruleset: Ruleset, *, fact_capacity: int | None = None,
-                 text_capacity: int | None = None) -> None:
+                 text_capacity: int | None = None, policy_index: int | None = None) -> None:
         ruleset._require_open()
         self._ruleset = ruleset
+        if policy_index is not None:
+            if isinstance(policy_index, bool) or not isinstance(policy_index, int):
+                raise TypeError("policy_index must be an int")
+            # Use the same plain integer for bounds, memo lookup and CFFI.
+            policy_index = int.__index__(policy_index)
+        count = ruleset._policy_count
+        if count is None:
+            count = ruleset.policy_count
+        if policy_index is None:
+            policy_index = 0 if count == 1 else None
+        elif not 0 <= policy_index < count:
+            raise IndexError("policy_index outside the loaded policy set")
+        self._policy_index = policy_index
         limits = ruleset._engine.limits
         if fact_capacity is None:
             fact_capacity = limits.max_edb_facts
@@ -926,6 +953,15 @@ class Edb:
             raise TypeError("text_capacity must be an int")
         if not 0 <= text_capacity <= limits.input_edb_text_bytes:
             raise ValueError(f"text_capacity must be between 0 and {limits.input_edb_text_bytes}")
+        # Unbound EDBs defer vocabulary checks to solve. With a fixed policy,
+        # clear() and reset() preserve the shared vocabulary checks.
+        self._validated: set[tuple[str, int]] | None = None
+        if policy_index is not None:
+            memo = ruleset._validated_inputs.get(policy_index)
+            if memo is None:
+                memo = set()
+                ruleset._validated_inputs[policy_index] = memo
+            self._validated = memo
         out = ffi.new("maelys_datalog_input_edb_t **")
         _check(lib.maelys_datalog_input_edb_create_with_capacity(
             fact_capacity, text_capacity, out), "create input EDB")
@@ -955,10 +991,27 @@ class Edb:
             raise RuntimeError("EDB is closed for mutation")
 
     def add_fact(self, predicate: str, terms: Sequence[object]) -> None:
-        """Copy one fact into C-owned storage; domain checks occur at solve."""
+        """Copy one fact, reusing a vocabulary check for the selected policy."""
         self._require_mutable()
+        # Only keep plain strings. A subclass can override equality or encoding.
+        if (type(predicate) is not str and self._policy_index is not None
+                and isinstance(predicate, str)):
+            predicate = str.__str__(predicate)
         name = _name(predicate, "predicate")
         normalized = _terms(terms)
+        if self._validated is not None:
+            key = (predicate, len(normalized))
+            if key not in self._validated:
+                # Validate the exact snapshot used for the key, even if reading
+                # the caller's sequence again would yield different terms.
+                self._append(((predicate, normalized),), "add_fact")
+                try:
+                    self._validated.add(key)
+                except MemoryError:
+                    # The fact is already committed. Revalidate on the next miss.
+                    pass
+                return
+
         native = ffi.new("maelys_datalog_value_t[]", len(normalized)) if normalized else ffi.NULL
         keepers: list[object] = []
         for index, value in enumerate(normalized):
@@ -967,7 +1020,7 @@ class Edb:
         diagnostic = ffi.new("maelys_datalog_diagnostic_t *")
         lib.maelys_datalog_diagnostic_init(diagnostic, ffi.sizeof("maelys_datalog_diagnostic_t"))
         _check(lib.maelys_datalog_input_edb_add_fact(
-            self._edb, name, native, len(normalized), diagnostic), "add input fact", diagnostic)
+            self._edb, name, native, len(normalized), diagnostic), "add_fact", diagnostic)
 
     def add_facts(self, facts: Iterable[tuple[str, Sequence[object]]]) -> None:
         """Buffer an iterable atomically: validation/iteration failure adds nothing.
@@ -977,11 +1030,14 @@ class Edb:
         Remaining native capacity is checked atomically at append.
         After success only the native EDB retains the input values.
         """
+        self._append(facts, "add_facts")
+
+    def _append(self, facts: Iterable[tuple[str, Sequence[object]]], operation: str) -> None:
         self._require_mutable()
         staged: list[tuple[str, tuple[object, ...]]] = []
         for item in facts:
             if len(staged) >= self._fact_capacity:
-                raise _input_batch_capacity_error(len(staged) + 1, self._fact_capacity)
+                raise _input_batch_capacity_error(len(staged) + 1, self._fact_capacity, operation)
             if isinstance(item, (str, bytes)) or not isinstance(item, Sequence) or len(item) != 2:
                 raise TypeError("each fact must be a (predicate, terms) pair")
             predicate, terms = item
@@ -1001,8 +1057,12 @@ class Edb:
         self._require_mutable()
         diagnostic = ffi.new("maelys_datalog_diagnostic_t *")
         lib.maelys_datalog_diagnostic_init(diagnostic, ffi.sizeof("maelys_datalog_diagnostic_t"))
+        if staged and self._policy_index is not None:
+            _check(lib.maelys_datalog_policy_validate_input_facts(
+                self._ruleset._policy, self._policy_index, native, len(staged), diagnostic),
+                operation, diagnostic)
         _check(lib.maelys_datalog_input_edb_add_facts(
-            self._edb, native, len(staged), diagnostic), "add input batch", diagnostic)
+            self._edb, native, len(staged), diagnostic), operation, diagnostic)
 
     def clear(self) -> None:
         """Clear an unsolved buffer, for example after a domain-validation error."""
@@ -1027,6 +1087,7 @@ class Edb:
             return
         _check(lib.maelys_datalog_input_edb_free(self._edb), "free input EDB")
         self._edb = ffi.NULL
+        self._validated = None
         self._closed = True
         self._ruleset._edbs.remove(self)
 
