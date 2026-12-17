@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      targeted_0280_diagnostics:
+        description: 'Replay v0.28.0 and the three diagnostics merges in SMALL-default'
+        type: boolean
+        default: false
       javascript_diagnostic:
         description: 'Investigate fixed #147 Python observations using original binaries and identical labels'
         type: boolean
@@ -61,6 +65,7 @@ concurrency:
 
 jobs:
   evidence:
+    if: inputs.targeted_0280_diagnostics != true
     name: Python performance evidence
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ (inputs.javascript_diagnostic == true || inputs.prepared_diagnostic == true) && 90 || 60 }}
@@ -203,3 +208,53 @@ jobs:
         if: always()
         run: |
           if test -f evidence/report.md; then cat evidence/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+
+  targeted-0280-diagnostics:
+    if: github.event_name == 'workflow_dispatch' && inputs.targeted_0280_diagnostics == true
+    name: Targeted diagnostics replay (Linux x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.12'
+      - name: Prepare the original measurement toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y clang-18
+          python -m pip install -r bench/python-perf-requirements.txt
+          python -m pip install cmake==3.31.6
+          cmake --version | grep -Fx 'cmake version 3.31.6'
+      - name: Build all four revisions, then run the counterbalanced replay
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/harness evidence/build-logs
+          cp bench/python_perf.py bench/python_workload.py bench/python_telemetry.py evidence/harness/
+          cp bench/python_0280_targeted.py evidence/run-targeted.py
+          cp bench/python_0280_linux_build.py evidence/build-targeted.py
+          cd evidence
+          python -B build-targeted.py "$GITHUB_WORKSPACE"
+          python -B run-targeted.py
+          sha256sum targeted-report.json > report.sha256
+      - name: Preserve targeted measurements and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-0280-diagnostics-linux-${{ github.run_id }}
+          path: |
+            evidence/targeted-report.json
+            evidence/report.sha256
+            evidence/raw/
+            evidence/build-metadata.json
+            evidence/build-logs/
+            evidence/harness/
+            evidence/build-targeted.py
+            evidence/run-targeted.py
+          if-no-files-found: error
+          retention-days: 7
