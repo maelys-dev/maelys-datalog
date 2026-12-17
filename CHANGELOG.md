@@ -7,6 +7,14 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Solver diagnostics use readable messages and actionable hints, identify the
+  derivation-round capacity, and clarify arithmetic overflow without changing
+  diagnostic codes or statuses. Unsafe-variable diagnostics identify the source
+  name and position; stratification failures point to the responsible rule.
+  Arithmetic comparisons are documented as checks that never bind variables.
+
 ### Clarified
 
 - Manifest `strict_loading` and `fail_closed` are required, reserved booleans

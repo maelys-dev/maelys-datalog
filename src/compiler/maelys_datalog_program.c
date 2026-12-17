@@ -747,6 +747,7 @@ maelys_result_t maelys_datalog_compile_frontend(const char *domain, const char *
         return (maelys_result_t)status;
     rc = maelys_datalog_validate_program(r, "inline", &origin, &diag);
     if (rc != MAELYS_OK) {
+        if (origin.rules[0].end.line) maelys_datalog_refine_unsafe_location(source,length,&diag);
         maelys_datalog_copy_load_diagnostic(out, &diag, rc);
         return rc;
     }

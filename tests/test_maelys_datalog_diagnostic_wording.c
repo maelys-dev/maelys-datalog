@@ -9,31 +9,40 @@
 static maelys_datalog_status_t load(const char *src, maelys_datalog_policy_t **p, maelys_datalog_diagnostic_t *d) {
     return maelys_datalog_policy_load_inline("wording", "wording", src, strlen(src), p, d);
 }
-static int aggregate_author_case(const char *name, const char *source) {
+static int aggregate_author_case(const char *name, const char *source, const char *variable) {
     maelys_datalog_policy_t *p=NULL;
     maelys_datalog_diagnostic_t d=MAELYS_DATALOG_DIAGNOSTIC_INIT;
     CHECK(load(source,&p,&d)==MAELYS_DATALOG_STATUS_INVALID_FIELD); CHECK(!p);
     CHECK(d.code==MAELYS_DATALOG_DIAG_PARSER_UNSAFE_VARIABLE);
-    CHECK(!strcmp(d.message,"aggregate result variable must differ from the projected variable and must not occur in the source atom"));
+    char expected[sizeof(d.message)];
+    snprintf(expected, sizeof(expected),
+             "aggregate result variable must differ from the projected variable "
+             "and must not occur in the source atom (variable %s)", variable);
+    CHECK(!strcmp(d.message, expected));
+    CHECK(!strcmp(d.token, variable));
+    const char *first = strstr(source, variable);
+    CHECK(first && d.line == 1 && d.column == (size_t)(first - source) + 1);
     CHECK(strstr(d.hint,"count(U, member(G,U), N)"));
     CHECK(!strstr(d.message,"malformed") && !strstr(d.hint,"backend"));
     printf("%s: PASS\n",name); return 0;
 }
 static int aggregate_same_projection_result(void) {
-    return aggregate_author_case("aggregate_same_projection_result", "out(U):-seed(G),count(U,member(G,U),U).");
+    return aggregate_author_case("aggregate_same_projection_result", "out(U):-seed(G),count(U,member(G,U),U).", "U");
 }
 static int aggregate_projection_absent(void) {
-    return aggregate_author_case("aggregate_projection_absent", "out(N):-seed(G),count(U,member(G,X),N).");
+    return aggregate_author_case("aggregate_projection_absent", "out(N):-seed(G),count(U,member(G,X),N).", "U");
 }
 static int aggregate_result_in_source(void) {
-    return aggregate_author_case("aggregate_result_in_source", "out(N):-seed(N),count(U,member(N,U),N).");
+    return aggregate_author_case("aggregate_result_in_source", "out(N):-seed(N),count(U,member(N,U),N).", "N");
 }
 static int aggregate_authors_never_malformed(void) {
     const char *ops[]={"count","min","max","sum"};
-    const char *args[]={"U,member(G,U),U", "U,member(G,X),N", "U,member(N,U),N"};
+    const struct { const char *args, *variable; } cases[] = {
+        {"U,member(G,U),U", "U"}, {"U,member(G,X),N", "U"}, {"U,member(N,U),N", "N"}
+    };
     for (size_t i=0;i<4;++i) for (size_t j=0;j<3;++j) {
-        char src[200]; snprintf(src,sizeof(src),"out(1):-seed(G),%s(%s).",ops[i],args[j]);
-        CHECK(!aggregate_author_case("aggregate_author_not_malformed",src));
+        char src[200]; snprintf(src,sizeof(src),"out(1):-seed(G),%s(%s).",ops[i],cases[j].args);
+        CHECK(!aggregate_author_case("aggregate_author_not_malformed",src,cases[j].variable));
     }
     return 0;
 }
@@ -101,7 +110,7 @@ static int recursion_depth_wording(void) {
     for(size_t i=1;i<10;++i) { f[i].predicate="edge";f[i].arity=2;for(size_t j=0;j<2;++j)f[i].terms[j]=(maelys_datalog_value_t){.kind=MAELYS_DATALOG_VALUE_INTEGER,.as.integer=(int64_t)(i+j-1)}; }
     CHECK(maelys_datalog_session_solve(s,f,10,&r,&d)==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     CHECK(!r && d.code==MAELYS_DATALOG_DIAG_SOLVE_MAX_DEPTH);
-    CHECK(!strcmp(d.message,"recursive evaluation exceeds iteration depth limit"));
+    CHECK(!strcmp(d.message,"evaluation exceeds derivation round limit"));
     CHECK(strstr(d.hint,"fixed point")); CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_DEPTH);
     CHECK(d.depth==10 && d.depth_limit==10);
     OK(maelys_datalog_session_free(s)); OK(maelys_datalog_policy_free(p));return 0;
