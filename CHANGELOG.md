@@ -7,6 +7,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.28.1 — 2026-12-17
+
 ### Fixed
 
 - Solver diagnostics use readable messages and actionable hints, identify the
