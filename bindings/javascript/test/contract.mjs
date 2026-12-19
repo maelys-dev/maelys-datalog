@@ -90,11 +90,16 @@ for (const runtime of runtimes) {
     const parent = premises.find(p=>p.kind==='positive').parentStep;
     assert.deepEqual(steps[parent].fact,f('copy','alice'));
     assert.equal(premises.find(p=>p.kind==='comparison-true').op,'!=');
-    assert.equal(premises.find(p=>p.kind==='filter-true').filterValue,'alice');
+    const filter = premises.find(p=>p.kind==='filter-true');
+    assert.equal(filter.filterKind,'starts_with');
+    assert.equal(filter.filterValue,'alice');
     const blocked = result.explainFalseStructured('out',['a']).obstacles;
     assert.equal(blocked.find(o=>o.kind==='comparison-false').rhs,'a');
     const filtered = result.explainFalseStructured('out',['bob']).obstacles;
-    assert.equal(filtered.find(o=>o.kind==='filter-false').filterValue,'bob');
+    const obstacle = filtered.find(o=>o.kind==='filter-false');
+    assert.equal(obstacle.filterKind,'starts_with');
+    assert.equal(obstacle.filterProgramIndex,filter.filterProgramIndex);
+    assert.equal(obstacle.filterValue,'bob');
   });
   test(`${runtime}: cached policy reads include negation and every aggregate`, async t => {
     const engine = await Engine.create({profile}); t.after(() => engine.close());

@@ -30,9 +30,14 @@ async function main() {
  const why:import('@maelys-dev/datalog').FalseExplanation=result.explainFalseStructured('q',[2n]);
  for (const p of proof.steps.flatMap(s=>s.premises)) {
    if(p.kind==='sum') { const total:bigint=p.aggregateValue; void total; }
+   if(p.kind==='filter-true') { const name:string=p.filterKind; void name; }
  }
  for (const obstacle of why.obstacles) {
    if(obstacle.kind==='comparison-false') { const lhs:Value=obstacle.lhs; void lhs; }
+   if(obstacle.kind==='filter-false') {
+     // @ts-expect-error the name is independent of the native catalog slot
+     const slot:number=obstacle.filterKind;
+   }
  }
  // @ts-expect-error obstacles only occur on negative explanations
  proof.obstacles;

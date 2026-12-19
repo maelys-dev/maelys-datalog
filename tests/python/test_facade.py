@@ -448,6 +448,15 @@ class FacadeTest(unittest.TestCase):
         with rules.solve(edb) as result:
             self.assertEqual(result.enumerate_predicate_facts("allow", 1), [("docs/api.md",)])
             self.assertIn("filter-false", result.explain_false("allow", ["src/api.md"]))
+            proof = result.explain_true_structured("allow", ["docs/api.md"])
+            filters = {p["filterKind"]: p["filterProgramIndex"] for p in proof["steps"][0]["premises"]
+                       if p["kind"] == "filter-true"}
+            self.assertEqual(set(filters), {"starts_with", "ends_with", "contains"})
+            for value, name in (("src/api.md", "starts_with"), ("docs/api.txt", "ends_with")):
+                why = result.explain_false_structured("allow", [value])
+                obstacle = next(o for o in why["obstacles"] if o["kind"] == "filter-false")
+                self.assertEqual(obstacle["filterKind"], name)
+                self.assertEqual(obstacle["filterProgramIndex"], filters[name])
         with self.assertRaises(MaelysDatalogError):
             self.policy('allow(X) :- starts_with(X, "docs/").')
         # The 80-byte pattern is not subject to the policy atom's 63-byte limit.

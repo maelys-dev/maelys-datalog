@@ -222,7 +222,8 @@ export type ExplanationOrigin = 'edb' | 'idb' | 'policy-fact' | null;
 export interface ExplanationFact { predicate: string; terms: Value[] }
 export interface ExplanationPattern { predicate: string; terms: (Value | {variable: number})[] }
 interface ExplanationComparison { op: '=' | '!=' | '<' | '<=' | '>' | '>='; lhs: Value; rhs: Value }
-interface ExplanationFilter { filterKind: number; filterProgramIndex: number; filterValue: Value }
+/** The registered filter name and a zero-based program-local pattern index. */
+interface ExplanationFilter { filterKind: string; filterProgramIndex: number; filterValue: Value }
 interface ExplanationBody { bodyIndex: number; origin: ExplanationOrigin }
 export type ExplanationPremise = ExplanationBody & {parentStep: number | null} & (
   | {kind: 'positive' | 'negative-absence'; atom: ExplanationFact}

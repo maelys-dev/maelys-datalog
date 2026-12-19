@@ -304,6 +304,86 @@ static void distinct_requests(maelys_datalog_policy_t *policy) {
     OK(maelys_datalog_session_free(s));
 }
 
+/* A candidate is a real runtime transaction, not yet a published result.
+ * An unknown symbol exits before prepare_explanation's second state check. */
+static void pending_json_contract(maelys_datalog_policy_t *policy, maelys_datalog_input_edb_t *edb) {
+    maelys_datalog_session_t *s = configured(policy, BOTH);
+    maelys_datalog_result_t *r;
+    OK(maelys_datalog_session_solve_edb_candidate(s, edb, &r, NULL));
+    maelys_datalog_value_t term = symbol("not-in-vocabulary");
+    maelys_datalog_diagnostic_t diag = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    size_t n = SIZE_MAX, before = prepares;
+    assert(maelys_datalog_result_explain_true_text(r, "allow", &term, 1, NULL, 0, &n)
+           == MAELYS_DATALOG_STATUS_INVALID_STATE);
+    assert(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+        r, MAELYS_DATALOG_EXPLAIN_TRUE, "allow", &term, 1, NULL, 0, &n, &diag)
+           == MAELYS_DATALOG_STATUS_INVALID_STATE);
+    assert(diag.status == MAELYS_DATALOG_STATUS_INVALID_STATE && n == SIZE_MAX);
+    assert(!s->explanation_cache && prepares == before);
+    maelys_datalog_result_commit(r);
+    assert(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+        r, MAELYS_DATALOG_EXPLAIN_TRUE, "allow", &term, 1, NULL, 0, &n, &diag)
+           == MAELYS_DATALOG_STATUS_NOT_FOUND);
+    term = symbol("alice");
+    OK(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+        r, MAELYS_DATALOG_EXPLAIN_TRUE, "allow", &term, 1, NULL, 0, &n, &diag));
+    assert(n && n != SIZE_MAX && prepares == before + 1);
+    OK(maelys_datalog_result_free(r));
+    OK(maelys_datalog_session_free(s));
+}
+
+static void invalid_utf8_contract(maelys_datalog_policy_t *policy) {
+    const char *const invalid[] = {"\xff\xfe", "\xed\xa0\x80", "\xc0\xaf"};
+    maelys_datalog_session_t *s = configured(policy, BOTH);
+    maelys_datalog_input_edb_t *edb;
+    OK(maelys_datalog_input_edb_create(&edb));
+    void *storage = malloc(s->explanation_bytes);
+    assert(storage);
+    char text[8192], cached[8192];
+    size_t a0 = allocations, f0 = deallocations;
+    forbidden = 1;
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+        maelys_datalog_value_t term = symbol(invalid[i]);
+        OK(maelys_datalog_input_edb_clear(edb));
+        OK(maelys_datalog_input_edb_add_fact(edb, "seed", &term, 1, NULL));
+        maelys_datalog_result_t *r;
+        OK(maelys_datalog_session_solve_edb(s, edb, &r, NULL));
+        for (unsigned k = 1; k <= 2; ++k) {
+            maelys_datalog_explanation_kind_t kind = (maelys_datalog_explanation_kind_t)k;
+            maelys_datalog_prepared_explanation_t *p;
+            OK(maelys_datalog_result_prepare_explanation(r, kind, "allow", &term, 1,
+                                                         storage, s->explanation_bytes, &p));
+            maelys_datalog_diagnostic_t diag = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+            for (unsigned write = 0; write < 2; ++write) {
+                char *out = write ? text : NULL;
+                size_t capacity = write ? sizeof(text) : 0, required = SIZE_MAX;
+                assert(maelys_datalog_prepared_explanation_write_json_v1(p, out, capacity, &required)
+                       == MAELYS_DATALOG_STATUS_INVALID_FIELD);
+                assert(required == SIZE_MAX);
+                assert(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+                    r, kind, "allow", &term, 1, out, capacity, &required, &diag)
+                       == MAELYS_DATALOG_STATUS_INVALID_FIELD);
+                assert(required == SIZE_MAX && diag.status == MAELYS_DATALOG_STATUS_INVALID_FIELD);
+            }
+            /* The error belongs to JSON conversion only. Keep both leases usable. */
+            size_t n, m, before = prepares;
+            OK(maelys_datalog_prepared_explanation_text_size(p, &n));
+            OK(maelys_datalog_prepared_explanation_write_text(p, text, sizeof(text)));
+            OK(maelys_datalog_result_explain_text_diagnosed(
+                r, kind, "allow", &term, 1, cached, sizeof(cached), &m, &diag));
+            assert(n && n == m && n == strlen(text) && !strcmp(text, cached));
+            assert(prepares == before);
+            OK(maelys_datalog_prepared_explanation_release(p));
+        }
+        OK(maelys_datalog_result_free(r));
+    }
+    assert(allocations == a0 && deallocations == f0);
+    forbidden = 0;
+    free(storage);
+    OK(maelys_datalog_input_edb_free(edb));
+    OK(maelys_datalog_session_free(s));
+}
+
 static void leases_and_fallback(maelys_datalog_policy_t *policy, maelys_datalog_input_edb_t *edb) {
     maelys_datalog_session_t *s = configured(policy, MAELYS_DATALOG_EXPLAIN_TRUE);
     maelys_datalog_result_t *r;
@@ -359,6 +439,8 @@ int main(void) {
     cache_contract(policy, edb, 0);
     cache_contract(policy, edb, 1);
     distinct_requests(policy);
+    invalid_utf8_contract(policy);
+    pending_json_contract(policy, edb);
     leases_and_fallback(policy, edb);
     assert(!workspaces);
     OK(maelys_datalog_input_edb_free(edb));

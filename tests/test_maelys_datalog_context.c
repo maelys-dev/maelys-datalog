@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <maelys/datalog_module.h>
+#include <maelys/datalog_explanations.h>
 #include <maelys/datalog_frontend.h>
 #include <maelys/datalog_backend.h>
 #include <maelys/datalog_extension.h>
@@ -127,6 +128,21 @@ static int solve_check(maelys_datalog_session_t *s, int matched) {
                                                     &required));
         CHECK(strstr(text, "gate.no.v1"));
     }
+    /* The session's catalog outlives the policy. Reversing registration
+     * changes the slot of gate, but its declared name is still gate. */
+    maelys_datalog_explanation_kind_t kind =
+        matched ? MAELYS_DATALOG_EXPLAIN_TRUE : MAELYS_DATALOG_EXPLAIN_FALSE;
+    size_t bytes, alignment;
+    OK(maelys_datalog_result_explanation_storage_requirements(r, kind, &bytes, &alignment));
+    void *storage = malloc(bytes);
+    CHECK(storage && (uintptr_t)storage % alignment == 0);
+    maelys_datalog_prepared_explanation_t *prepared;
+    OK(maelys_datalog_result_prepare_explanation(r, kind, "allow", f.terms, 1,
+                                                storage, bytes, &prepared));
+    OK(maelys_datalog_prepared_explanation_write_json_v1(prepared, text, sizeof(text), &required));
+    CHECK(strstr(text, "\"filterKind\":\"gate\""));
+    OK(maelys_datalog_prepared_explanation_release(prepared));
+    free(storage);
     OK(maelys_datalog_result_free(r));
     return 0;
 }

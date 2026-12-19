@@ -7,6 +7,7 @@ typedef struct {
     char *out;
     size_t length, capacity;
     maelys_datalog_status_t error;
+    const maelys_datalog_context_t *modules;
 } proof_writer;
 
 static void proof_bytes(proof_writer *w, const char *s, size_t size) {
@@ -125,7 +126,14 @@ static void proof_comparison(proof_writer *w, unsigned op, const maelys_datalog_
 
 static void proof_filter(proof_writer *w, unsigned kind, size_t index,
                          const maelys_datalog_value_t *value) {
-    JSON_LITERAL(w, ",\"filterKind\":"); proof_number(w, kind);
+    /* Kind numbers are slots in this program's catalog, including extensions. */
+    const maelys_datalog_filter_definition_t *filter =
+        maelys_datalog_filter_by_kind_in(w->modules, (maelys_datalog_filter_kind_t)kind);
+    if (!filter) {
+        w->error = MAELYS_DATALOG_STATUS_INVALID_STATE;
+        return;
+    }
+    JSON_LITERAL(w, ",\"filterKind\":"); proof_string(w, filter->name);
     JSON_LITERAL(w, ",\"filterProgramIndex\":"); proof_number(w, index);
     JSON_LITERAL(w, ",\"filterValue\":"); proof_value(w, value);
 }
@@ -274,7 +282,8 @@ maelys_datalog_status_t maelys_datalog_prepared_explanation_write_json_v1(
         explanation_overlap(text, capacity, p, p->storage_bytes) ||
         explanation_overlap(text, capacity, required, sizeof(*required)))))
         return MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
-    proof_writer measure = {NULL, 0, SIZE_MAX, MAELYS_DATALOG_STATUS_OK};
+    const maelys_datalog_context_t *modules = p->owner->owner->program.ruleset->modules;
+    proof_writer measure = {NULL, 0, SIZE_MAX, MAELYS_DATALOG_STATUS_OK, modules};
     rc = proof_document(&measure, p);
     if (rc) return rc;
     *required = measure.length;
@@ -283,7 +292,7 @@ maelys_datalog_status_t maelys_datalog_prepared_explanation_write_json_v1(
         if (capacity) text[0] = '\0';
         return MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE;
     }
-    proof_writer write = {text, 0, capacity, MAELYS_DATALOG_STATUS_OK};
+    proof_writer write = {text, 0, capacity, MAELYS_DATALOG_STATUS_OK, modules};
     rc = proof_document(&write, p);
     text[rc ? 0 : write.length] = '\0';
     return rc;

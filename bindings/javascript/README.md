@@ -139,6 +139,14 @@ Aggregate mismatches include `observed` and `expected`. A binding pairs
 `variable` and `value`. A support records `bodyIndex`, `origin` and `fact`.
 Origins are `edb`, `idb`, `policy-fact` or `null`. Rule IDs start at one.
 Treat rule, step and variable identifiers as local to the snapshot.
+The bindings do not expose program rules and a snapshot carries no policy
+identity, so never persist these numbers or match them against another policy.
+
+`filterKind` is the registered filter name, such as `starts_with`. Numeric
+catalog slots depend on registration order. `filterProgramIndex` is the
+zero-based index of the compiled filter in this program. Two uses of the
+same name can have different patterns and indices. Keep this index local
+to the snapshot too.
 
 Negative explanations also carry `candidateRuleCount`, `substitutionCount`,
 `filterCostUnits` and the `limitHits` bit mask (1 candidate rules, 2 substitutions,
