@@ -149,6 +149,11 @@ install(FILES vendor/yyjson/LICENSE DESTINATION licenses/yyjson
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(session_sizing_example examples/session_sizing.c)
+    target_compile_options(session_sizing_example PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(session_sizing_example PRIVATE maelys_datalog)
+    add_test(NAME session_sizing_example COMMAND session_sizing_example)
+
     add_executable(example_temporal_quota examples/temporal_quota.c)
     target_compile_options(example_temporal_quota PRIVATE -UNDEBUG -Wall -Wextra -Werror)
     target_link_libraries(example_temporal_quota PRIVATE maelys_datalog)

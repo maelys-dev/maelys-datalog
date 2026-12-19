@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { sessionSizing } from './session-sizing-example.mjs';
 
 const packageRoot = resolve(process.env.MAELYS_JS_PACKAGE || 'build/javascript-package');
 const profile = process.env.MAELYS_PROFILE || 'small';
@@ -15,6 +16,7 @@ const documents = new Map();
 for (const runtime of runtimes) {
   const api = await import(pathToFileURL(resolve(packageRoot, `src/${runtime}.mjs`)));
   const { Engine, Predicate: P, Status: S, MaelysDatalogError, Capability, ExplanationKind } = api;
+  test(`${runtime}: session sizing example`, () => sessionSizing(api, { profile }));
   const status = expected => error => error instanceof MaelysDatalogError && error.status === expected;
   test(`${runtime}: cached policy reads include negation and every aggregate`, async t => {
     const engine = await Engine.create({profile}); t.after(() => engine.close());
