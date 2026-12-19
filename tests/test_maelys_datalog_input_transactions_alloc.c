@@ -34,7 +34,9 @@ int main(void) {
     OK(maelys_datalog_policy_load_inline(domain.name,"sum",source,strlen(source),&p,NULL));
     maelys_datalog_session_t *s=NULL;OK(maelys_datalog_session_create(p,0,&s));
     maelys_datalog_input_options_t o=MAELYS_DATALOG_INPUT_OPTIONS_INIT;
-    o.fact_capacity=4;o.addition_capacity=4;o.removal_capacity=4;
+    o.fact_capacity=MAELYS_DATALOG_MAX_FACTS_PER_PRED+1u;o.addition_capacity=4;o.removal_capacity=4;
+    maelys_datalog_fact_t full[MAELYS_DATALOG_MAX_FACTS_PER_PRED+1u];
+    for(size_t i=0;i<o.fact_capacity;i++) full[i]=fact((int64_t)i);
     size_t bytes,alignment;OK(maelys_datalog_session_inputs_storage_requirements(s,&o,&bytes,&alignment));
     void *storage=malloc(bytes);assert(storage);
     maelys_datalog_session_inputs_t *h=NULL;
@@ -48,6 +50,13 @@ int main(void) {
     maelys_datalog_input_base_t base=h->base;
     maelys_datalog_internal_fact_t saved[4];memcpy(saved,h->live,h->count*sizeof(*saved));
     maelys_datalog_symbol_table_t vocabulary=h->vocabulary;
+    /* Even the diagnosed overflow path must roll back without allocating. */
+    maelys_datalog_diagnostic_t d=MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    assert(maelys_datalog_session_inputs_replace(h,base,full,o.fact_capacity,&r,&d)
+           ==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !r);
+    same_committed(h,base,saved,1,&vocabulary);
+    assert((d.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE) && !strcmp(d.predicate,"ev"));
+    assert(d.arity==1 && d.limit==MAELYS_DATALOG_MAX_FACTS_PER_PRED && d.observed_count==o.fact_capacity);
     /* Solver overflow after successful conversion/composition. */
     assert(maelys_datalog_session_inputs_apply(h,base,&b,1,NULL,0,&r,NULL)==MAELYS_DATALOG_STATUS_INVALID_FIELD && !r);
     same_committed(h,base,saved,1,&vocabulary);

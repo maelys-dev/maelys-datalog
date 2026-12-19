@@ -117,7 +117,7 @@ static int direct_facts_128_load_129_names_MAX_RULE_FACTS(void) {
 static int batches(void) {
     const maelys_datalog_domain_t domain={"capacity_inputs",predicates,3,NULL,0};CHECK(!maelys_datalog_domain_register(&domain));
     maelys_datalog_policy_t *policy=NULL;maelys_datalog_session_t *session=NULL;
-    const char *program="out(X):-seed(X).";
+    const char *program="out(X):-seed(X). out(X):-quad(X,_,_,_).";
     CHECK(!maelys_datalog_policy_load_inline(domain.name,"capacity",program,strlen(program),&policy,NULL));
     CHECK(!maelys_datalog_session_create(policy,0,&session));
     size_t edb=0,per=0;CHECK(!maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS,&edb));CHECK(!maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED,&per));
@@ -131,12 +131,44 @@ static int batches(void) {
     CHECK(!capacity("input batch per predicate +1",&diag,MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED,per+1,per));CHECK(strstr(diag.message,"per-predicate fact limit"));CHECK(diag.code==MAELYS_DATALOG_DIAG_OPERATION_REJECTED);CHECK(!result);
     CHECK(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
     CHECK(!strcmp(diag.predicate, "seed") && diag.arity == 1);
+    CHECK(!strcmp(diag.phase, "input"));
+
+    /* A full relation rejects even a duplicate on the ordinary input path. */
+    maelys_datalog_input_edb_t *buffer = NULL;
+    CHECK(!maelys_datalog_input_edb_create(&buffer));
+    CHECK(!maelys_datalog_input_edb_add_facts(buffer, facts, per, NULL));
+    CHECK(!maelys_datalog_session_solve_edb(session, buffer, &result, &diag));
+    CHECK(!maelys_datalog_result_free(result));
+    CHECK(!maelys_datalog_input_edb_add_facts(buffer, facts, 1, NULL));
+    CHECK(maelys_datalog_session_solve_edb(session, buffer, &result, &diag) ==
+          MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !result);
+    CHECK(!capacity("buffered input +1", &diag, MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, per+1, per));
+    CHECK((diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE) && !strcmp(diag.phase, "input"));
+    CHECK(!strcmp(diag.predicate, "seed") && diag.arity == 1);
+    CHECK(!maelys_datalog_input_edb_free(buffer));
+
+    /* Both input relations fit. Only their distinct derived union overflows. */
+    facts[per].predicate = "quad";
+    facts[per].arity = 4;
+    for (size_t i = 1; i < 4; ++i) facts[per].terms[i] = facts[0].terms[0];
+    CHECK(maelys_datalog_session_solve(session, facts, per+1, &result, &diag) ==
+          MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !result);
+    CHECK(!capacity("derived union +1", &diag, MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, per+1, per));
+    CHECK(diag.code == MAELYS_DATALOG_DIAG_SOLVE_IDB_OVERFLOW && !strcmp(diag.phase, "solve"));
+    CHECK(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
+    CHECK(!strcmp(diag.predicate, "out") && diag.arity == 1);
+    facts[per].terms[0] = facts[0].terms[0];
+    CHECK(!maelys_datalog_session_solve(session, facts, per+1, &result, &diag));
+    size_t derived;
+    CHECK(!maelys_datalog_result_derived_fact_count(result, &derived) && derived == per);
+    CHECK(!maelys_datalog_result_free(result));
     CHECK(!maelys_datalog_session_solve(session,facts,1,&result,&diag));CHECK(!maelys_datalog_result_free(result));CHECK(!maelys_datalog_session_free(session));
     maelys_datalog_session_config_t *config=NULL;CHECK(!maelys_datalog_session_config_create(&config));
     maelys_datalog_session_resource_request_t resources=MAELYS_DATALOG_RESOURCE_REQUEST_INIT;resources.capacity_mask=MAELYS_DATALOG_CAPACITY_INPUT_FACTS;resources.input_facts=1;
     CHECK(!maelys_datalog_session_config_set_resources(config,&resources));CHECK(!maelys_datalog_session_create_configured(policy,0,config,&session));
     CHECK(maelys_datalog_session_solve(session,facts,2,&result,&diag)==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     CHECK(!capacity("session input reservation +1",&diag,MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS,2,1));CHECK(!result);
+    CHECK(!(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE));
     CHECK(!maelys_datalog_session_free(session));CHECK(!maelys_datalog_session_config_free(config));CHECK(!maelys_datalog_policy_free(policy));free(facts);return 0;
 }
 int main(void) {

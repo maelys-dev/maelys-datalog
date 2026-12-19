@@ -3,6 +3,7 @@
 #include <maelys/datalog_inputs.h>
 #include <maelys/datalog_backend.h>
 #include <maelys/datalog_resources.h>
+#include <maelys/datalog_window.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -140,6 +141,112 @@ static void boundaries(void) {
     assert(maelys_datalog_session_inputs_replace(other.inputs,initial,NULL,0,&r,NULL)==MAELYS_DATALOG_STATUS_INVALID_STATE);
     close_fixture(&other);close_fixture(&f);
 }
+static void relation_error(const maelys_datalog_diagnostic_t *d, size_t limit) {
+    assert(d->status == MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
+    assert(d->source == MAELYS_DATALOG_DIAGNOSTIC_SOLVE);
+    assert(d->code == MAELYS_DATALOG_DIAG_OPERATION_REJECTED);
+    assert(!strcmp(d->phase, "input"));
+    assert(!strcmp(d->message, "Input transaction rejected before publication."));
+    assert(d->present & MAELYS_DATALOG_DIAGNOSTIC_CAPACITY);
+    assert(d->limit_kind == MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED);
+    assert(d->limit == limit && d->observed_count == limit + 1);
+    assert(d->present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
+    assert(!strcmp(d->predicate, "blocked") && d->arity == 1);
+}
+
+static void relation_limit(void) {
+    size_t limit;
+    OK(maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, &limit));
+    maelys_datalog_fact_t *facts = calloc(limit + 1, sizeof(*facts));
+    assert(facts);
+    for (size_t i = 0; i <= limit; ++i) facts[i] = integer("blocked", (int64_t)i);
+    fixture f;
+    setup(&f, limit + 1);
+    maelys_datalog_result_t *r = NULL;
+    maelys_datalog_diagnostic_t d = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    OK(maelys_datalog_session_inputs_replace(f.inputs, base(&f), facts, limit, &r, &d));
+    OK(maelys_datalog_result_free(r));
+    maelys_datalog_input_base_t b = base(&f);
+    size_t calls = provider_calls;
+    assert(maelys_datalog_session_inputs_replace(f.inputs, b, facts, limit+1, &r, &d) ==
+           MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !r);
+    unchanged(&f, b);
+    relation_error(&d, limit);
+    assert(maelys_datalog_session_inputs_apply(f.inputs, b, facts+limit, 1, NULL, 0, &r, &d) ==
+           MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !r);
+    unchanged(&f, b);
+    relation_error(&d, limit);
+    assert(provider_calls == calls);
+    /* Raw bounds precede deduplication and must not inherit relation metadata. */
+    assert(maelys_datalog_session_inputs_apply(f.inputs, b, facts, 9, NULL, 0, &r, &d) ==
+           MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !r);
+    unchanged(&f, b);
+    assert(!(d.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE));
+    /* The retained set deduplicates before checking the per-relation bound. */
+    OK(maelys_datalog_session_inputs_apply(f.inputs, b, facts, 1, NULL, 0, &r, &d));
+    assert(!d.present && base(&f).generation == b.generation + 1);
+    OK(maelys_datalog_result_free(r));
+    close_fixture(&f);
+    free(facts);
+}
+
+/* Window updates use a deferred retained replace on the inactive session. */
+static void retained_window_limit(int grouped) {
+    size_t limit, bytes, alignment;
+    OK(maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, &limit));
+    fixture a, b;
+    setup(&a, limit + 1);
+    setup(&b, limit + 1);
+    maelys_datalog_window_t *w = NULL;
+    maelys_datalog_group_window_t *g = NULL;
+    maelys_datalog_window_options_t o = {sizeof(o), limit, 0};
+    maelys_datalog_group_window_capacities_t caps = {1, 1, limit + 1, 64};
+    if (grouped) OK(maelys_datalog_group_window_storage_requirements_configured(&caps, &o, &bytes, &alignment));
+    else OK(maelys_datalog_window_storage_requirements_configured(1, 64, &o, &bytes, &alignment));
+    void *area = malloc(bytes);
+    assert(area && (uintptr_t)area % alignment == 0);
+    maelys_datalog_fact_t *facts = calloc(limit, sizeof(*facts));
+    assert(facts);
+    for (size_t i = 0; i < limit; ++i) facts[i] = integer("blocked", (int64_t)i);
+    maelys_datalog_fact_t next = integer("blocked", (int64_t)limit);
+    maelys_datalog_result_t *before, *after;
+    if (grouped) {
+        OK(maelys_datalog_group_window_init_configured(area, bytes, &caps, &o, 0, a.session, b.session, &g, NULL));
+        OK(maelys_datalog_group_window_replace_static(g, facts, limit, NULL));
+        OK(maelys_datalog_group_window_result(g, &before));
+    } else {
+        OK(maelys_datalog_window_init_configured(area, bytes, 1, 64, &o, (uint32_t)limit, a.session, b.session, &w, NULL));
+        OK(maelys_datalog_window_replace_static(w, facts, limit, NULL));
+        OK(maelys_datalog_window_result(w, &before));
+    }
+    maelys_datalog_input_base_t ba = base(&a), bb = base(&b);
+    maelys_datalog_diagnostic_t d = MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    uint32_t id = UINT32_MAX;
+    int rc = grouped ? maelys_datalog_group_window_push(g, &next, 1, &id, &d)
+                     : maelys_datalog_window_push(w, "blocked", NULL, 0, &id, &d);
+    assert(rc == MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && id == UINT32_MAX);
+    relation_error(&d, limit);
+    unchanged(&a, ba);
+    unchanged(&b, bb);
+    if (grouped) {
+        OK(maelys_datalog_group_window_result(g, &after));
+        assert(before == after);
+        OK(maelys_datalog_group_window_push(g, facts, 1, &id, &d));
+        assert(id == 0);
+        OK(maelys_datalog_group_window_free(g));
+    } else {
+        OK(maelys_datalog_window_result(w, &after));
+        assert(before == after);
+        OK(maelys_datalog_window_push(w, "seed", NULL, 0, &id, &d));
+        assert(id == limit);
+        OK(maelys_datalog_window_free(w));
+    }
+    free(facts);
+    free(area);
+    close_fixture(&a);
+    close_fixture(&b);
+}
+
 static uint32_t rng=0x53d241a9u;
 static uint32_t random32(void){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
 static void generated(void) {
@@ -205,7 +312,9 @@ int main(void) {
     maelys_datalog_domain_t d={"transactions",predicates,sizeof(predicates)/sizeof(*predicates),NULL,0};
     OK(maelys_datalog_domain_register(&d));
     OK(maelys_datalog_policy_load_inline(d.name,"inputs",source,strlen(source),&policy,NULL));
-    for(provider_mode=0;provider_mode<3;++provider_mode) { rng=0x53d241a9u;boundaries();generated(); }
+    retained_window_limit(0);
+    retained_window_limit(1);
+    for(provider_mode=0;provider_mode<3;++provider_mode) { rng=0x53d241a9u;boundaries();relation_limit();generated(); }
     assert(provider_calls>2400);admission();identity();OK(maelys_datalog_policy_free(policy));
     puts("input transactions: reference/ABI5/ABI6, 3 x 1200 traces (seed 53d241a9), canonical IDs, boundaries and incarnations PASS");return 0;
 }
