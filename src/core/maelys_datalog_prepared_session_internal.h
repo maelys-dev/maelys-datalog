@@ -67,6 +67,14 @@ maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     maelys_datalog_internal_prepared_session_t *,
     const maelys_datalog_internal_fact_t *, size_t,
     const maelys_datalog_symbol_table_t *, maelys_datalog_symbol_id_t *map);
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((visibility("hidden")))
+#endif
+maelys_result_t maelys_datalog_prepared_session_materialize_retained_diagnosed(
+    maelys_datalog_internal_prepared_session_t *,
+    const maelys_datalog_internal_fact_t *, size_t,
+    const maelys_datalog_symbol_table_t *, maelys_datalog_symbol_id_t *map,
+    maelys_datalog_diagnostic_t *diagnostic);
 
 /* Execute the already canonicalized EDB and acquire its result lease. */
 maelys_result_t maelys_datalog_prepared_session_solve_materialized_ex(

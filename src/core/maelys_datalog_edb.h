@@ -14,12 +14,39 @@ _Static_assert(sizeof(maelys_datalog_batch_scratch_t)
                    <= MAELYS_DATALOG_MAX_BATCH_SCRATCH_BYTES,
                "EDB batch scratch buffer exceeds the configured per-profile budget");
 
+/* Keep the original size_t counter budget and alignment on both Wasm32
+ * and LP64. SMALL's two pools fit uint16_t counters even before admission.
+ * The byte holds the actual ceiling, including zero. No sentinel or lookup. */
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+#define MAELYS_DATALOG_SMALL_RELATION_MAX 128u
+_Static_assert(MAELYS_DATALOG_MAX_EDB_FACTS <= UINT16_MAX &&
+               MAELYS_DATALOG_MAX_IDB_FACTS <= UINT16_MAX &&
+               MAELYS_DATALOG_SMALL_RELATION_MAX <= UINT8_MAX &&
+               MAELYS_DATALOG_SMALL_RELATION_MAX <= MAELYS_DATALOG_MAX_RULE_FACTS,
+               "SMALL relation limits must fit existing counters and aggregate scratch");
+typedef union {
+    uint8_t by_id[MAELYS_DATALOG_MAX_PREDICATES];
+    unsigned char reserved[(sizeof(size_t) - sizeof(uint16_t)) * MAELYS_DATALOG_MAX_PREDICATES];
+} maelys_datalog_relation_limits_t;
+_Static_assert(sizeof(maelys_datalog_relation_limits_t) ==
+               (sizeof(size_t) - sizeof(uint16_t)) * MAELYS_DATALOG_MAX_PREDICATES,
+               "No additional counter storage");
+#define MAELYS_DATALOG_RELATION_LIMIT(state, id) ((unsigned)(state)->limits.by_id[(id)])
+#else
+#define MAELYS_DATALOG_RELATION_LIMIT(state, id) MAELYS_DATALOG_MAX_FACTS_PER_PRED
+#endif
+
 typedef struct {
     maelys_datalog_internal_fact_t *facts;
     size_t fact_capacity;
     size_t fact_count;
     maelys_datalog_fact_set_t fact_set;
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    _Alignas(size_t) uint16_t facts_per_pred[MAELYS_DATALOG_MAX_PREDICATES];
+    maelys_datalog_relation_limits_t limits;
+#else
     size_t facts_per_pred[MAELYS_DATALOG_MAX_PREDICATES];
+#endif
     int immutable;
     maelys_datalog_symbol_table_t *symbols;
     const maelys_datalog_predicate_registry_t *registry;

@@ -223,6 +223,16 @@ static maelys_datalog_status_t fixed_plan(const maelys_datalog_policy_t *policy,
     p->borrows = p->backend->solve == maelys_datalog_backend_reference()->solve;
     p->reference = p->backend == maelys_datalog_backend_reference_v6() ||
         (c && c->custom_backend && c->canonical_reference);
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    if (c && c->quotas) {
+        /* A matching solve callback cannot admit a copied descriptor. */
+        if (!p->reference || c->transaction_solve ||
+            p->resources.memory_mode != MAELYS_DATALOG_MEMORY_FIXED)
+            return MAELYS_DATALOG_STATUS_UNSUPPORTED;
+        rc = quota_resolve(rules, c->quotas, NULL);
+        if (rc) return rc;
+    }
+#endif
     if (c && c->explanation_kinds && !p->reference) return MAELYS_DATALOG_STATUS_UNSUPPORTED;
     maelys_datalog_session_allocation_resources_t extended={.base=p->resources};
     int elastic=p->resources.memory_mode==MAELYS_DATALOG_MEMORY_BACKEND_ELASTIC;
@@ -435,6 +445,16 @@ static maelys_datalog_status_t fixed_init(void *arena, size_t bytes,
         base+p->prepared,rules,p->resources.input_facts,p->pool,p->resources.symbols,
         p->resources.text_bytes,workspace,&s->inputs);
     if (rc) { resource_session_unlink(s); return rc; }
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    if (config && config->quotas) {
+        rc = quota_resolve(rules, config->quotas, &s->inputs->edb.limits);
+        if (rc) {
+            maelys_datalog_prepared_session_destroy(s->inputs);
+            resource_session_unlink(s);
+            return rc;
+        }
+    }
+#endif
     s->program.ruleset = rules; s->program.prepared_inputs = s->inputs;
     s->resources = p->resources; s->work_limit = p->work_limit;
     s->borrows_inputs = p->borrows; s->reference_backend = p->reference;
@@ -465,6 +485,10 @@ static maelys_datalog_status_t fixed_init(void *arena, size_t bytes,
         if (n<0 || (size_t)n>=sizeof(identity) || maelys_sha256_hex((const unsigned char *)identity,(size_t)n,s->execution_fingerprint))
             rc=MAELYS_DATALOG_STATUS_INTERNAL;
     }
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    if (!rc && config && config->quotas)
+        rc = quota_identity(s, identity, sizeof(identity));
+#endif
     if (!rc && s->allocation) {
         n=snprintf(identity,sizeof(identity),"maelys-execution-elastic-v1\n%s\n%zu\n",
             s->execution_fingerprint,s->allocation->cap);
@@ -539,6 +563,7 @@ static maelys_datalog_status_t create_resourced(const maelys_datalog_policy_t *p
     maelys_datalog_status_t rc=policy_config_valid(policy,index,c);
     if(rc) return rc;
     if ((c->custom_backend || c->context) && !c->use_v6) {
+        if (c->quotas) return MAELYS_DATALOG_STATUS_UNSUPPORTED;
         maelys_datalog_session_resources_t v;
         rc=normalize_resources(&policy->set.policies[index],c,&v,NULL);
         if(rc) return rc;

@@ -20,6 +20,8 @@
 #include <string.h>
 #include <stdatomic.h>
 
+#include "src/runtime/maelys_datalog_predicate_quotas_internal.h"
+
 struct maelys_datalog_session_config {
     uint64_t required_capabilities;
     uint64_t work_limit;
@@ -28,11 +30,12 @@ struct maelys_datalog_session_config {
     size_t explanation_bytes;
     maelys_datalog_backend_t backend;
     char backend_name[64], backend_semantic_id[128];
-    int custom_backend;
+    /* Three booleans leave room for the owned request in the original
+     * configuration footprint. Sessions never borrow this pointer. */
+    uint8_t custom_backend, use_v6, canonical_reference;
     maelys_datalog_backend_v6_t backend_v6;
     maelys_datalog_backend_transaction_solve_t transaction_solve;
-    int use_v6;
-    int canonical_reference;
+    struct quota_request *quotas;
     maelys_datalog_session_resource_request_t resources;
     size_t execution_byte_cap;
     maelys_datalog_caller_allocator_t allocator;
@@ -102,6 +105,7 @@ maelys_datalog_status_t maelys_datalog_session_config_get_work_limit(
 maelys_datalog_status_t maelys_datalog_session_config_free(
     maelys_datalog_session_config_t *config) {
     if (config) maelys_datalog_context_release(config->context);
+    if (config && config->quotas) free(config->quotas);
     free(config);
     return MAELYS_DATALOG_STATUS_OK;
 }
@@ -131,7 +135,7 @@ maelys_datalog_status_t maelys_datalog_session_create_configured(
     const maelys_datalog_session_config_t *config, maelys_datalog_session_t **out) {
     if (out) *out = NULL;
     if (!config) return maelys_datalog_session_create(policy, index, out);
-    if (config->use_v6 || config->resources.struct_size)
+    if (config->use_v6 || config->resources.struct_size || config->quotas)
         return create_resourced(policy, index, config, out);
     const maelys_datalog_session_options_t options = {
         .abi_version = MAELYS_DATALOG_BACKEND_ABI_VERSION,
@@ -1412,5 +1416,6 @@ maelys_datalog_status_t maelys_datalog_session_config_set_context(
 }
 
 /* Creation-only resource normalization and arena ownership. */
+#include "src/runtime/maelys_datalog_predicate_quotas.inc"
 #include "src/runtime/maelys_datalog_resources.inc"
 #include "src/runtime/maelys_datalog_inputs.inc"
