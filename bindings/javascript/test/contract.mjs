@@ -18,6 +18,71 @@ for (const runtime of runtimes) {
   const { Engine, Predicate: P, Status: S, MaelysDatalogError, Capability, ExplanationKind } = api;
   test(`${runtime}: session sizing example`, () => sessionSizing(api, { profile }));
   const status = expected => error => error instanceof MaelysDatalogError && error.status === expected;
+  test(runtime + ': structured explanations are independent typed snapshots', async t => {
+    const { rules, edb } = await basic(t);
+    const values = ['alice', 'café"\\\n', -(2n**63n), 2n**63n-1n, false, true];
+    edb.addFacts([...values.map(v => f('seed',v)), f('seed','bob'), f('blocked','bob')]);
+    for (const explanations of [0, ExplanationKind.TRUE | ExplanationKind.FALSE]) {
+      const session = rules.prepare({explanations}), result = session.solve(edb);
+      for (const v of values) {
+        const proof = result.explainTrueStructured('allow',[v]);
+        assert.equal(proof.schemaVersion,1);
+        assert.equal(proof.status,'complete');
+        assert.deepEqual(proof.steps[0].fact,f('allow',v));
+        assert.deepEqual(proof.steps[0].premises.map(p=>p.kind),['positive','negative-absence']);
+        proof.steps.length = 0;
+        assert.deepEqual(result.explainTrueStructured('allow',[v]).steps[0].premises[0].atom,f('seed',v));
+      }
+      const why = result.explainFalseStructured('allow',['bob']);
+      assert.equal(why.obstacles[0].kind,'negative-contradicted');
+      assert.deepEqual(why.obstacles[0].supports[0].fact,f('seed','bob'));
+      assert.equal(result.explainTrueStructured('allow',['bob']).status,'not-derived');
+      assert.equal(result.explainFalseStructured('allow',['alice']).status,'not-applicable');
+      for (const key of ['blocked', 'missing']) {
+        assert.throws(()=>result.explainTrueStructured(key,['bob']), error =>
+          error instanceof MaelysDatalogError && error.diagnostic.message==='unknown or non-query predicate');
+      }
+      assert.throws(()=>result.explainFalseStructured('allow',['unknown']),status(S.NOT_FOUND));
+      result.close(); session.close();
+      assert.throws(()=>result.explainTrueStructured('allow',['alice']));
+      assert.deepEqual(why.query,f('allow','bob'));
+    }
+    const session = rules.prepare({explanations:ExplanationKind.TRUE}), result = session.solve(edb);
+    assert.throws(()=>result.explainFalseStructured('allow',['bob']),status(S.UNSUPPORTED));
+    result.close(); session.close(); edb.close(); rules.close();
+  });
+  test(runtime + ': structured aggregates, comparisons, filters and local references', async t => {
+    const engine = await Engine.create({profile}); t.after(() => engine.close());
+    engine.registerDomain('evidence', [P.edb('seed',1), P.idb('copy',1), P.idbQuery('out',1)], ['a']);
+    for (const [kind, value] of [['count',2n], ['min',2n], ['max',3n], ['sum',5n]]) {
+      const rules = engine.loadInlineRuleset('evidence','agg','out(N):-'+kind+'(V,seed(V),N).');
+      const edb = rules.edb(); edb.addFacts([f('seed',2n), f('seed',3n)]);
+      const result = rules.solve(edb);
+      const a = result.explainTrueStructured('out',[value]).steps[0].premises[0];
+      assert.equal(a.kind,kind);
+      assert.equal(a.aggregateValue,value);
+      assert.deepEqual(a.atom,f('seed',{variable:a.projectedVariable}));
+      const b = result.explainFalseStructured('out',[9n]).obstacles[0];
+      assert.equal(b.kind,kind+'-mismatch');
+      assert.equal(b.observed,value);
+      assert.equal(b.expected,9n);
+      result.close(); edb.close(); rules.close();
+    }
+    const rules = engine.loadInlineRuleset('evidence','copy',
+      'copy(X):-seed(X). out(X):-copy(X), X != "a", starts_with(X,"a").');
+    const edb = rules.edb(); edb.addFacts([f('seed','alice'), f('seed','a'), f('seed','bob')]);
+    const result = rules.solve(edb);
+    const steps = result.explainTrueStructured('out',['alice']).steps;
+    const premises = steps.find(s=>s.fact.predicate==='out').premises;
+    const parent = premises.find(p=>p.kind==='positive').parentStep;
+    assert.deepEqual(steps[parent].fact,f('copy','alice'));
+    assert.equal(premises.find(p=>p.kind==='comparison-true').op,'!=');
+    assert.equal(premises.find(p=>p.kind==='filter-true').filterValue,'alice');
+    const blocked = result.explainFalseStructured('out',['a']).obstacles;
+    assert.equal(blocked.find(o=>o.kind==='comparison-false').rhs,'a');
+    const filtered = result.explainFalseStructured('out',['bob']).obstacles;
+    assert.equal(filtered.find(o=>o.kind==='filter-false').filterValue,'bob');
+  });
   test(`${runtime}: cached policy reads include negation and every aggregate`, async t => {
     const engine = await Engine.create({profile}); t.after(() => engine.close());
     engine.registerDomain('reads', [P.edb('seed',1),P.edb('blocked',1),P.edb('agg',1),

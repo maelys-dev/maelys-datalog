@@ -7,6 +7,16 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+
+- JavaScript `SolveResult.explainTrueStructured` and `explainFalseStructured`
+  and Python `explain_true_structured` and `explain_false_structured` copy
+  versioned proof or obstacle records from a live result. Both expose search
+  truncation and preserve typed terms. Existing text methods are unchanged.
+- `maelys/datalog_explanations.h` adds JSON v1 writers for prepared explanations
+  and the optional reference session cache. The binding builds require this
+  matching SDK. Rebuild private JS transports for protocol 3.
+
 ### Fixed
 
 - Include the predicate name and arity in structured diagnostics for

@@ -4,7 +4,8 @@ Backend ABI 5 preparation/acceptance ships in 0.11.0. This binding
 exposes no backend descriptors. The fixed-capacity API additionally uses the
 installed `<maelys/datalog_resources.h>` contract (0.14.0). Retained input uses the installed
 `<maelys/datalog_inputs.h>` contract (0.16.0); build this source binding
-against its matching SDK, not an older library with consumer API 2 alone.
+against its matching SDK, including the JSON v1 projection in
+`<maelys/datalog_explanations.h>`.
 
 `maelys_datalog` is the single Python binding. From the 0.10.0 migration onward,
 it uses the implementation developed as `python-next`, directly through public
@@ -653,6 +654,60 @@ Use `with`/`close()` deterministically: GC finalizers only warn; they never free
 native storage or release a result lease.
 
 ## Explanations and full diagnostics
+
+### Structured explanations
+
+```python
+proof = result.explain_true_structured("allow", ["alice", "roadmap.pdf"])
+why = result.explain_false_structured("allow", ["mallory", "roadmap.pdf"])
+if why["status"] == "complete":
+    kinds = [obstacle["kind"] for obstacle in why["obstacles"]]
+```
+
+The two methods return a detached snapshot from the reference backend.
+The result must be open when called. The copy survives closure, a later solve
+and changes to other copies. Existing text methods keep their original output.
+Unknown query symbols raise `NOT_FOUND`. A kind outside a configured mask
+raises `UNSUPPORTED`. A failed call yields no decision.
+
+Both shapes use `schemaVersion` 1 and the same field names across languages.
+`found` reports the presence of the queried fact. Check `truncated` before
+interpreting a proof or obstacle list. A bounded search can be incomplete.
+
+| `kind` | `status` | Records |
+|---|---|---|
+| `why-true` | `complete`, `not-derived` or `truncated` | `steps` in native order, with `ruleId`, `fact` and `premises` |
+| `why-false` | `complete`, `not-applicable` or `truncated` | `query`, `queryOrigin`, `summary`, `obstacles` and search counters |
+
+A positive premise includes its `kind`, `bodyIndex`, `origin` and `parentStep`
+(a zero-based index or `None`). It carries an `atom`, a comparison or a filter.
+Aggregate premises also carry `projectedVariable` and `aggregateValue`.
+An obstacle records `ruleId`, `depth`, `target`, `bindings`, `supports`, `bodyIndex`
+and `origin`. Its `kind` selects a pattern with `unboundTermMask`, a comparison
+(`op`, `lhs`, `rhs`) or a filter (`filterKind`, `filterProgramIndex`, `filterValue`).
+Aggregate mismatches include `observed` and `expected`. A binding pairs
+`variable` and `value`. A support records `bodyIndex`, `origin` and `fact`.
+Origins are `edb`, `idb`, `policy-fact` or `None`. Rule IDs start at one.
+Treat rule, step and variable identifiers as local to the snapshot.
+
+Negative explanations also carry `candidateRuleCount`, `substitutionCount`,
+`filterCostUnits` and the `limitHits` bit mask (1 candidate rules, 2 substitutions,
+4 depth, 8 diagnostics, 16 filter cost). `summary` is `no-candidate-rule` or
+`None`. `not-applicable` means the fact was found.
+
+Facts contain `predicate` and `terms`. Symbols are strings, booleans stay
+booleans and integer terms use `int`. Unbound pattern terms have the shape
+`{"variable": 0}`. The result is a dictionary with nested lists and dictionaries.
+
+These records can reveal other principals, policy constants and intermediate
+facts. Filter them before display or logging. Business reason codes and
+localization belong to the application. The binding copies native views via
+the SDK JSON v1 writers, which encode integers as `{"integer":"42"}`.
+Both binding builds require `MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1`.
+Without a workspace the binding allocates one temporary arena and releases
+the prepared handle on success and on failure. With a workspace, text and
+structured calls share a single prepared explanation for the same typed
+query, kind and result generation. Output conversion and copies allocate.
 
 ### Optional reusable workspace (0.5.0)
 

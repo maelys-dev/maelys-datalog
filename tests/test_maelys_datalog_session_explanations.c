@@ -182,6 +182,30 @@ static void cache_contract(maelys_datalog_policy_t *policy, maelys_datalog_input
         OK(explain(r, "allow", &term, 1, text, sizeof(text), &length));
         assert(prepares == p0 + i + 1 && strlen(text) == length);
         assert(strstr(text, i % 2 ? "document=why-false" : "document=why-true"));
+        /* JSON and text must share a single search, even after short output. */
+        maelys_datalog_explanation_kind_t kind = i % 2 ? MAELYS_DATALOG_EXPLAIN_FALSE
+                                                       : MAELYS_DATALOG_EXPLAIN_TRUE;
+        size_t n = 0;
+        OK(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+            r, kind, "allow", &term, 1, NULL, 0, &n, NULL));
+        assert(n > 1 && n < sizeof(text));
+        memset(text, 'X', sizeof(text));
+        size_t exact = n;
+        assert(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+            r, kind, "allow", &term, 1, text, n, &exact, NULL) == MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
+        assert(exact == n && !text[0] && text[1] == 'X');
+        assert(maelys_datalog_prepared_explanation_write_json_v1(s->explanation_cache,
+            s->explanation_storage, s->explanation_bytes, &exact) == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+        assert(maelys_datalog_prepared_explanation_write_json_v1(s->explanation_cache,
+            NULL, 0, s->explanation_storage) == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+        assert(maelys_datalog_prepared_explanation_write_json_v1(s->explanation_cache,
+            (char *)&exact, sizeof(exact), &exact) == MAELYS_DATALOG_STATUS_INVALID_ARGUMENT);
+        OK(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+            r, kind, "allow", &term, 1, text, n + 1, &exact, NULL));
+        assert(strlen(text) == n && exact == n && prepares == p0 + i + 1);
+        assert(strstr(text, i % 2 ? "\"negative-contradicted\"" : "\"negative-absence\""));
+        OK(explain(r, "allow", &term, 1, text, sizeof(text), &exact));
+        assert(exact == length && prepares == p0 + i + 1);
     }
     assert(allocations == a0 && deallocations == f0);
     maelys_datalog_value_t term = symbol("alice");

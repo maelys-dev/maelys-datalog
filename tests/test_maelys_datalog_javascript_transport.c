@@ -58,6 +58,22 @@ int main(void) {
     assert(maelys_js_call(c,12,reset,2,NULL,0)==0);
     assert(maelys_js_call(c,14,&edb,1,NULL,0)==0 && maelys_js_words(c)[0]==0);
     assert(calls==0); forbidden=0;
+    /* Structured output needs a temporary arena and a separate byte buffer.
+     * Both failure points must release the result lease before the retry. */
+    batch[1]=1;
+    assert(maelys_js_call(c,13,batch,17,text,sizeof(text))==0);
+    assert(maelys_js_call(c,15,solve,2,NULL,0)==0);
+    result=maelys_js_words(c)[0];
+    uint32_t proof[17]={result,1,14,5,1,2,42,0};
+    for(size_t i=1;i<=2;++i) {
+        size_t before=live; calls=0; fail_at=i;
+        assert(maelys_js_call(c,27,proof,17,text,sizeof(text))==-8);
+        assert(live==before);
+    }
+    fail_at=0;
+    assert(maelys_js_call(c,27,proof,17,text,sizeof(text))==0);
+    release[1]=result;
+    assert(maelys_js_call(c,6,release,2,NULL,0)==0);
     /* New attachment storage and staging fail independently without leaks or
      * attaching half an owner. The same session remains usable after each. */
     assert(maelys_js_call(c,9,prepare,12,NULL,0)==0);

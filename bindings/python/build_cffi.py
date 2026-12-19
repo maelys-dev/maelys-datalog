@@ -321,6 +321,12 @@ int maelys_datalog_result_explain_text_diagnosed(
     const maelys_datalog_result_t *, maelys_datalog_explanation_kind_t,
     const char *, const maelys_datalog_value_t *, size_t,
     char *, size_t, size_t *, maelys_datalog_diagnostic_t *);
+int maelys_datalog_result_explain_cached_json_v1_diagnosed(
+    const maelys_datalog_result_t *, maelys_datalog_explanation_kind_t,
+    const char *, const maelys_datalog_value_t *, size_t,
+    char *, size_t, size_t *, maelys_datalog_diagnostic_t *);
+int maelys_datalog_prepared_explanation_write_json_v1(
+    const maelys_datalog_prepared_explanation_t *, char *, size_t, size_t *);
 int maelys_datalog_prepared_explanation_text_size(
     const maelys_datalog_prepared_explanation_t *, size_t *);
 int maelys_datalog_prepared_explanation_write_text(
@@ -352,7 +358,11 @@ int maelys_datalog_result_explain_false_text(
         module,
         "#include <maelys/datalog.h>\n"
         "#include <maelys/datalog_resources.h>\n"
+        "#include <maelys/datalog_explanations.h>\n"
         "#include <maelys/datalog_inputs.h>\n"
+        '#if !defined(MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1) || !MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1\n'
+        '#error "This CFFI surface requires structured explanation JSON v1"\n'
+        '#endif\n'
         '#if !defined(MAELYS_DATALOG_HAS_MANIFEST_BUFFER) || !MAELYS_DATALOG_HAS_MANIFEST_BUFFER\n'
         '#error "This CFFI surface requires the post-v0.13.0 manifest-buffer SDK"\n'
         '#endif\n'

@@ -8,7 +8,7 @@
 int main(void) {
     maelys_js_context *c = maelys_js_create(); assert(c);
     assert(maelys_js_call(c, 0, NULL, 0, NULL, 0) == 0);
-    assert(maelys_js_words(c)[0] == 2);
+    assert(maelys_js_words(c)[0] == 3);
     const char text[] = "domain\0seed\0allow\0main\0allow(X) :- seed(X).";
     uint32_t domain[] = {0,6,2,0,7,4,1,1,12,5,1,6};
     assert(maelys_js_call(c,2,domain,12,text,sizeof(text)) == 0);
@@ -31,9 +31,17 @@ int main(void) {
     assert(maelys_js_call(c,15,solve,2,NULL,0) == 0);
     uint32_t result = maelys_js_words(c)[0];
     assert(maelys_js_call(c,15,solve,2,NULL,0) == -13);
+    uint32_t proof[17] = {result,1,12,5,1,2,42,0};
+    assert(maelys_js_call(c,27,proof,16,text,sizeof(text)) == -1);
+    assert(maelys_js_call(c,27,proof,17,text,sizeof(text)) == 0);
+    proof[1] = 3;
+    assert(maelys_js_call(c,27,proof,17,text,sizeof(text)) == -1);
+    proof[1] = 2;
+    assert(maelys_js_call(c,27,proof,17,text,sizeof(text)) == 0);
     uint32_t close_result[] = {4,result};
     assert(maelys_js_call(c,6,close_result,2,NULL,0) == 0);
     assert(maelys_js_call(c,20,&result,1,NULL,0) == -13);
+    assert(maelys_js_call(c,27,proof,17,text,sizeof(text)) == -13);
     assert(maelys_js_call(c,15,solve,2,NULL,0) == 0);
     assert(maelys_js_words(c)[0] != result);
     /* Instrument the retained-input paths with valid handles, then malformed

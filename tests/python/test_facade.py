@@ -274,6 +274,8 @@ class FacadeTest(unittest.TestCase):
             "result_prepare_explanation": "Native compatibility entrypoint; diagnosed variant used by Python",
             "result_prepare_explanation_diagnosed": "SolveResult.explain_true/explain_false once",
             "result_explain_text_diagnosed": "SolveResult configured explanation workspace",
+            "prepared_explanation_write_json_v1": "Prepared structured snapshot",
+            "result_explain_cached_json_v1_diagnosed": "Configured structured snapshot",
             "prepared_explanation_text_size": "SolveResult cached text size",
             "prepared_explanation_write_text": "SolveResult text copy",
             "prepared_explanation_release": "SolveResult finally releases result lease",
@@ -283,6 +285,7 @@ class FacadeTest(unittest.TestCase):
         header = sdk / "include/maelys/datalog.h"
         exports = set(re.findall(r"MAELYS_DATALOG_API\s+[^;]+?\b(maelys_datalog_\w+)\s*\(",
                                  (header.read_text(encoding="utf-8") +
+                                  (sdk / "include/maelys/datalog_explanations.h").read_text(encoding="utf-8") +
                                   (sdk / "include/maelys/datalog_inputs.h").read_text(encoding="utf-8"))))
         # Moved from the former advanced header; this relocation does not add
         # Python APIs or CFFI entry points for these existing native operations.
@@ -291,6 +294,9 @@ class FacadeTest(unittest.TestCase):
         # Direct policy-ID lookup is a C consumer convenience in this change.
         # No Python method or CFFI entry point exposes its borrowed string yet.
         native_only.add("policy_id")
+        # The projection copies these borrowed views inside the SDK.
+        native_only.update("prepared_explanation_" + suffix
+                           for suffix in ("info", "step", "premise", "obstacle"))
         self.assertEqual(exports, {"maelys_datalog_" + name for name in coverage.keys() | native_only})
         for name in {"maelys_datalog_" + name for name in coverage}:
             self.assertTrue(callable(getattr(binding.lib, name)), name)
@@ -299,7 +305,8 @@ class FacadeTest(unittest.TestCase):
         builder = Path(__file__).resolve().parents[2] / "bindings/python/build_cffi.py"
         source = builder.read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"#include\s+[<\"]([^>\"]+)[>\"]", source),
-                         ["maelys/datalog.h", "maelys/datalog_resources.h", "maelys/datalog_inputs.h"])
+                         ["maelys/datalog.h", "maelys/datalog_resources.h",
+                          "maelys/datalog_explanations.h", "maelys/datalog_inputs.h"])
         self.assertNotIn("MAELYS_DATALOG_BACKEND_ABI_VERSION", source)
         self.assertNotIn("maelys_datalog_session_options_t", source)
         self.assertNotIn("maelys_datalog_backend_v6_t", source)
