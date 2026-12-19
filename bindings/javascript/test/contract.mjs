@@ -33,6 +33,19 @@ for (const runtime of runtimes) {
         proof.steps.length = 0;
         assert.deepEqual(result.explainTrueStructured('allow',[v]).steps[0].premises[0].atom,f('seed',v));
       }
+      for (const [predicate, origin] of [['seed', 'edb'], ['allow', 'idb']]) {
+        assert.equal(result.containsFact(predicate, ['alice']), true);
+        const proof = result.explainTrueStructured(predicate, ['alice']);
+        assert.equal(proof.found, origin === 'idb');
+        assert.equal(proof.status, origin === 'idb' ? 'complete' : 'not-derived');
+        const present = result.explainFalseStructured(predicate, ['alice']);
+        assert.equal(present.found, true);
+        assert.equal(present.status, 'not-applicable');
+        assert.equal(present.queryOrigin, origin);
+      }
+      const missing = result.explainFalseStructured('seed', [42n]);
+      assert.equal(missing.found, false);
+      assert.equal(missing.summary, 'no-candidate-rule');
       const why = result.explainFalseStructured('allow',['bob']);
       assert.equal(why.obstacles[0].kind,'negative-contradicted');
       assert.deepEqual(why.obstacles[0].supports[0].fact,f('seed','bob'));
@@ -601,6 +614,13 @@ for (const runtime of runtimes) {
     assert.equal(result.containsFact('base',['blue']),true);
     assert.deepEqual(result.enumeratePredicateFacts('base',1),[]);
     assert.match(result.explainTrue('base',['blue']),/status=not-derived/);
+    const proof = result.explainTrueStructured('base', ['blue']);
+    assert.equal(proof.found, false);
+    assert.equal(proof.status, 'not-derived');
+    const present = result.explainFalseStructured('base', ['blue']);
+    assert.equal(present.found, true);
+    assert.equal(present.status, 'not-applicable');
+    assert.equal(present.queryOrigin, 'policy-fact');
     assert.equal(result.containsFact('q',['blue']),true);
     engine.registerDomain('js_stack',[P.edb('e',1),P.idbQuery('q',1)]);
     const padding='%'+ 'x'.repeat(100000)+'\n';

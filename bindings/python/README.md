@@ -671,8 +671,12 @@ Unknown query symbols raise `NOT_FOUND`. A kind outside a configured mask
 raises `UNSUPPORTED`. A failed call yields no decision.
 
 Both shapes use `schemaVersion` 1 and the same field names across languages.
-`found` reports the presence of the queried fact. Check `truncated` before
-interpreting a proof or obstacle list. A bounded search can be incomplete.
+Use `contains_fact` to test membership. In `why-true`, `found` reports whether
+the engine derived the fact. An input or policy fact can be present and still
+give `not-derived` with an empty list of steps. In `why-false`, `found` covers
+all three origins. A present fact gives `not-applicable` and its `queryOrigin`.
+Check `truncated` before interpreting steps or obstacles. A bounded search
+can be incomplete.
 
 | `kind` | `status` | Records |
 |---|---|---|
