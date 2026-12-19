@@ -13,6 +13,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   per-relation input overflows, including retained transactions and window
   updates. Host-detected per-relation overflows during external backend
   emission also report the name, arity, attempted count and effective limit.
+  Existing messages, status codes and capacity limits are unchanged.
 
 ### Documentation
 
