@@ -233,12 +233,19 @@ static maelys_result_t reset_transaction_state(
     }
     /* Only fact_count entries are live. Insertion initializes each whole fact;
      * collecting symbols writes every pointer before the sort reads it. */
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    /* The pool, registry, symbol storage and resolved limits belong to
+     * the session. Clear only transaction-local state and counts. */
+    maelys_datalog_edb_clear(&session->edb);
+    return MAELYS_OK;
+#else
     return maelys_datalog_edb_init(
         &session->edb,
         session->fact_pool,
         session->pool_capacity,
         &session->symbols,
         &session->prepared->registry);
+#endif
 }
 
 static maelys_result_t reject_transaction(
@@ -398,16 +405,21 @@ static void explain_fact_rejection(
         input_message(message, message_capacity,
                       "Invalid fact at index %zu (%.63s): EDB fact limit %u reached.",
                       index, fact->predicate, MAELYS_DATALOG_MAX_EDB_FACTS);
-    } else if (session->edb.facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+    } else if (session->edb.facts_per_pred[pid] >= MAELYS_DATALOG_RELATION_LIMIT(&session->edb, pid)) {
         if (diagnostic) {
             diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY;
             diagnostic->limit_kind = MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED;
             diagnostic->observed_count = session->edb.facts_per_pred[pid] + 1u;
-            diagnostic->limit = MAELYS_DATALOG_MAX_FACTS_PER_PRED;
+            diagnostic->limit = MAELYS_DATALOG_RELATION_LIMIT(&session->edb, pid);
+            if (diagnostic->limit != MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+                diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
+                snprintf(diagnostic->predicate, sizeof(diagnostic->predicate), "%s", fact->predicate);
+                diagnostic->arity = fact->arity;
+            }
         }
         input_message(message, message_capacity,
                       "Invalid fact at index %zu (%.63s): per-predicate fact limit %u reached.",
-                      index, fact->predicate, MAELYS_DATALOG_MAX_FACTS_PER_PRED);
+                      index, fact->predicate, MAELYS_DATALOG_RELATION_LIMIT(&session->edb, pid));
     } else {
         input_message(message, message_capacity,
                       "Invalid fact at index %zu (%.63s): input materialization failed.", index, fact->predicate);
@@ -484,6 +496,15 @@ maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     maelys_datalog_internal_prepared_session_t *s,
     const maelys_datalog_internal_fact_t *facts, size_t count,
     const maelys_datalog_symbol_table_t *vocabulary, maelys_datalog_symbol_id_t *map) {
+    return maelys_datalog_prepared_session_materialize_retained_diagnosed(
+        s, facts, count, vocabulary, map, NULL);
+}
+
+maelys_result_t maelys_datalog_prepared_session_materialize_retained_diagnosed(
+    maelys_datalog_internal_prepared_session_t *s,
+    const maelys_datalog_internal_fact_t *facts, size_t count,
+    const maelys_datalog_symbol_table_t *vocabulary, maelys_datalog_symbol_id_t *map,
+    maelys_datalog_diagnostic_t *diagnostic) {
     if (!s || !vocabulary || !map || (!facts && count)) return MAELYS_ERR_INVALID_ARGUMENT;
     if (s->active_result) return MAELYS_ERR_INVALID_STATE;
     if (count > s->input_capacity || count > s->pool_capacity) return MAELYS_ERR_PAYLOAD_TOO_LARGE;
@@ -513,9 +534,23 @@ maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     }
     for (size_t i=0;i<count;++i) {
         const maelys_datalog_internal_fact_t *in=&facts[i];
-        if (in->predicate_id >= MAELYS_DATALOG_MAX_PREDICATES ||
-            ++s->edb.facts_per_pred[in->predicate_id] > MAELYS_DATALOG_MAX_FACTS_PER_PRED)
-            return reject_transaction(s,MAELYS_ERR_PAYLOAD_TOO_LARGE);
+        maelys_datalog_predicate_id_t id = in->predicate_id;
+        if (id >= MAELYS_DATALOG_MAX_PREDICATES)
+            return reject_transaction(s, MAELYS_ERR_PAYLOAD_TOO_LARGE);
+        const unsigned limit = MAELYS_DATALOG_RELATION_LIMIT(&s->edb, id);
+        if (++s->edb.facts_per_pred[id] > limit) {
+            if (diagnostic && limit != MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+                const maelys_datalog_predicate_entry_t *entry = &s->prepared->registry.defs[id];
+                diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY |
+                                       MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
+                diagnostic->limit_kind = MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED;
+                diagnostic->limit = limit;
+                diagnostic->observed_count = s->edb.facts_per_pred[id];
+                snprintf(diagnostic->predicate, sizeof(diagnostic->predicate), "%s", entry->name);
+                diagnostic->arity = entry->arity;
+            }
+            return reject_transaction(s, MAELYS_ERR_PAYLOAD_TOO_LARGE);
+        }
         s->fact_pool[i]=*in;
         for (size_t t=0;t<in->arity;++t)
             if (maelys_datalog_fact_kind(in, t)==MAELYS_DATALOG_TERM_SYMBOL)

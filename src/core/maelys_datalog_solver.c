@@ -84,7 +84,12 @@ struct maelys_datalog_solve_result {
     maelys_datalog_solve_result_release_fn release;
     maelys_datalog_fact_set_t edb_snapshot;
     maelys_datalog_fact_set_t idb_final;
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    _Alignas(size_t) uint16_t facts_per_pred[MAELYS_DATALOG_MAX_PREDICATES];
+    maelys_datalog_relation_limits_t limits;
+#else
     size_t facts_per_pred[MAELYS_DATALOG_MAX_PREDICATES];
+#endif
     size_t stratum_idb_end[MAELYS_DATALOG_MAX_STRATA + 1u];
     size_t idb_current_end;
     size_t idb_delta_begin;
@@ -1362,10 +1367,10 @@ static int solve_once_append_idb_merge(maelys_datalog_internal_solve_result_t *r
         return solve_once_idb_overflow(result, fact, MAELYS_DATALOG_LIMIT_MAX_PREDICATES,
                                        (size_t)fact->predicate_id + 1u, MAELYS_DATALOG_MAX_PREDICATES);
     }
-    if (result->facts_per_pred[fact->predicate_id] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+    if (result->facts_per_pred[fact->predicate_id] >= MAELYS_DATALOG_RELATION_LIMIT(result, fact->predicate_id)) {
         return solve_once_idb_overflow(result, fact, MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED,
                                        (size_t)result->facts_per_pred[fact->predicate_id] + 1u,
-                                       MAELYS_DATALOG_MAX_FACTS_PER_PRED);
+                                       MAELYS_DATALOG_RELATION_LIMIT(result, fact->predicate_id));
     }
     const size_t insert_index = result->idb_merge_end;
     result->idb_facts[result->idb_merge_end++] = *fact;
@@ -2819,6 +2824,9 @@ static maelys_result_t solve_stratified_path(
         return MAELYS_ERR_INTERNAL;
     }
     result->ruleset = ruleset;
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    memcpy(result->limits.by_id, edb->limits.by_id, sizeof(result->limits.by_id));
+#endif
     /* Prepared EDB dictionaries are leased with the result. Legacy direct
      * solves keep their ruleset-scoped vocabulary contract. */
     result->symbols = workspace ? edb->symbols : &ruleset->symbols;
@@ -3089,6 +3097,9 @@ static maelys_result_t maelys_datalog_solve_once_run(
         return MAELYS_ERR_INTERNAL;
     }
     result->ruleset = ruleset;
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    memcpy(result->limits.by_id, edb->limits.by_id, sizeof(result->limits.by_id));
+#endif
     /* Prepared EDB dictionaries are leased with the result. Legacy direct
      * solves keep their ruleset-scoped vocabulary contract. */
     result->symbols = workspace ? edb->symbols : &ruleset->symbols;

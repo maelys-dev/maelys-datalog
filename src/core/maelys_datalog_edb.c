@@ -214,6 +214,9 @@ maelys_result_t maelys_datalog_edb_init(maelys_datalog_internal_edb_t *edb,
                                         const maelys_datalog_predicate_registry_t *registry) {
     if (!edb || !fact_pool || !symbols || !registry) return MAELYS_ERR_INVALID_ARGUMENT;
     memset(edb, 0, offsetof(maelys_datalog_internal_edb_t, runtime_pair_ids_scratch));
+#ifdef MAELYS_DATALOG_PROFILE_SMALL
+    memset(edb->limits.by_id, MAELYS_DATALOG_MAX_FACTS_PER_PRED, sizeof(edb->limits.by_id));
+#endif
     edb->facts = fact_pool;
     edb->fact_capacity = fact_capacity;
     maelys_datalog_fact_set_init(&edb->fact_set, fact_pool, fact_capacity);
@@ -252,7 +255,7 @@ static inline maelys_result_t validate_fact(maelys_datalog_internal_edb_t *edb,
     if (edb->fact_count >= edb->fact_capacity || edb->fact_count >= MAELYS_DATALOG_MAX_EDB_FACTS) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }
-    if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) return MAELYS_ERR_PAYLOAD_TOO_LARGE;
+    if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_RELATION_LIMIT(edb, pid)) return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     memset(fact, 0, sizeof(*fact));
     fact->predicate_id = pid;
     fact->arity = (uint8_t)arity;
@@ -386,14 +389,14 @@ static maelys_result_t validate_edb_symbol_batch_target(maelys_datalog_internal_
     if (!(def->kind_flags & MAELYS_DATALOG_PRED_KIND_EDB)) return MAELYS_ERR_INVALID_FIELD;
     if (edb->fact_count > edb->fact_capacity ||
         edb->fact_count > (size_t)MAELYS_DATALOG_MAX_EDB_FACTS ||
-        edb->facts_per_pred[pid] > (size_t)MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+        edb->facts_per_pred[pid] > (size_t)MAELYS_DATALOG_RELATION_LIMIT(edb, pid)) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }
     if (count > edb->fact_capacity - edb->fact_count) return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     if (count > (size_t)MAELYS_DATALOG_MAX_EDB_FACTS - edb->fact_count) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }
-    if (count > (size_t)MAELYS_DATALOG_MAX_FACTS_PER_PRED - edb->facts_per_pred[pid]) {
+    if (count > (size_t)MAELYS_DATALOG_RELATION_LIMIT(edb, pid) - edb->facts_per_pred[pid]) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }
     return MAELYS_OK;
@@ -410,7 +413,7 @@ static maelys_result_t validate_edb_symbol_capacity(maelys_datalog_internal_edb_
     if (!maelys_datalog_predicate_registry_find(edb->registry, predicate, arity, &pid)) {
         return MAELYS_ERR_INVALID_FIELD;
     }
-    if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+    if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_RELATION_LIMIT(edb, pid)) {
         return MAELYS_ERR_PAYLOAD_TOO_LARGE;
     }
     return MAELYS_OK;
@@ -607,7 +610,7 @@ static maelys_result_t recompute_edb_counts(maelys_datalog_internal_edb_t *edb) 
     for (size_t i = 0; i < edb->fact_set.count; i++) {
         maelys_datalog_predicate_id_t pid = edb->fact_set.facts[i].predicate_id;
         if (pid >= MAELYS_DATALOG_MAX_PREDICATES) return MAELYS_ERR_INVALID_FIELD;
-        if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+        if (edb->facts_per_pred[pid] >= MAELYS_DATALOG_RELATION_LIMIT(edb, pid)) {
             return MAELYS_ERR_PAYLOAD_TOO_LARGE;
         }
         edb->facts_per_pred[pid]++;

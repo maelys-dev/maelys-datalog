@@ -243,8 +243,8 @@ static maelys_datalog_status_t retained_run(maelys_datalog_session_inputs_t *h,
     h->delivery_kind=snapshot?MAELYS_DATALOG_BACKEND_INPUT_REPLACE:MAELYS_DATALOG_BACKEND_INPUT_DELTA;
     if(snapshot) h->delivered_additions=a;
     h->delivered_removals=r;
-    if(!rc) rc=(maelys_datalog_status_t)maelys_datalog_prepared_session_materialize_retained(
-        s->inputs,h->candidate,h->candidate_count,&h->vocabulary,h->map);
+    if(!rc) rc=(maelys_datalog_status_t)maelys_datalog_prepared_session_materialize_retained_diagnosed(
+        s->inputs,h->candidate,h->candidate_count,&h->vocabulary,h->map,diag);
     if(rc) return solve_input_error(diag,rc,"Input transaction rejected before publication.");
     h->pending=1;s->pending_commit=deferred;
     rc=session_solve_materialized(s,out,diag);
