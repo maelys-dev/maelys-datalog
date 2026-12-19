@@ -233,6 +233,15 @@ the existing CAPACITY section and the corresponding public limit identifier.
 Overlong strings report the bounded observation `MAX_STRING_BYTES + 1`, which is
 a lower bound when the actual string is longer. Rejected batches remain atomic.
 
+When a dynamic relation exceeds its per-predicate limit, the solve diagnostic
+reports both PREDICATE (name and arity) and CAPACITY (`MAX_FACTS_PER_PRED`,
+attempted count and effective limit). The phase identifies input materialization
+(`input`, including retained inputs and window updates), reference derivation
+(`solve`) or host rejection of an external emission (`backend` when the provider
+supplies no diagnostic). A global budget failure alone does not identify a
+per-predicate overflow. Check the presence bits and `limit_kind` before using
+these fields.
+
 Python's pre-native raw batch bound reports CAPACITY with `MAX_EDB_FACTS` and the
 EDB's actual configured capacity, before deduplication. A live result still
 prevents `Session.solve` reuse with a binding `RuntimeError`.

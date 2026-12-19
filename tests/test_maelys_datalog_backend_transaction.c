@@ -295,11 +295,26 @@ static void session_commit(void) {
     CHECK(maelys_datalog_session_solve(s, NULL, 0, &other, NULL) == MAELYS_DATALOG_STATUS_INVALID_STATE);
     CHECK(!other && pool.state.solve == 1);
     OK(maelys_datalog_result_free(r));
+    maelys_datalog_diagnostic_t d = MAELYS_DATALOG_DIAGNOSTIC_INIT;
     for (unsigned mode = BAD_SYMBOL; mode <= CALLBACK_ERROR; ++mode) {
         pool.state.mode = mode;
         maelys_datalog_status_t expected = mode == BAD_SYMBOL ? MAELYS_DATALOG_STATUS_INVALID_FIELD :
             mode == CALLBACK_ERROR ? MAELYS_DATALOG_STATUS_UNSUPPORTED : MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE;
-        CHECK(maelys_datalog_session_solve(s, NULL, 0, &r, NULL) == expected && !r);
+        CHECK(maelys_datalog_session_solve(s, NULL, 0, &r, &d) == expected && !r);
+        if (mode == CAPACITY) {
+            size_t limit;
+            OK(maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, &limit));
+            CHECK(d.source == MAELYS_DATALOG_DIAGNOSTIC_SOLVE && d.status == expected);
+            CHECK(d.code == MAELYS_DATALOG_DIAG_OPERATION_REJECTED && !strcmp(d.phase, "backend"));
+            CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_CAPACITY);
+            CHECK(d.limit_kind == MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED);
+            CHECK(d.observed_count == limit + 1 && d.limit == limit);
+            CHECK(d.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
+            CHECK(!strcmp(d.predicate, "seen") && d.arity == 1);
+        } else {
+            /* A work charge can return the same status as a full relation. */
+            CHECK(!(d.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE));
+        }
         CHECK(pool.state.commits == 1 && pool.state.committed_serial == 1 && pool.state.aborts == mode);
     }
     pool.state.mode = NULL_RESULT;

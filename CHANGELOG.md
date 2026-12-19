@@ -7,6 +7,13 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Report the predicate name, arity, attempted count and effective limit when
+  a relation exceeds its fact limit during input materialization or backend
+  emission. This includes retained inputs and window updates. Existing
+  messages, status codes and capacity limits are unchanged.
+
 ## 0.28.1 — 2026-12-17
 
 ### Fixed
