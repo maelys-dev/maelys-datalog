@@ -7,6 +7,12 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+
+- Report the predicate name and arity in structured solve diagnostics when
+  an input batch exceeds its per-predicate limit. The message, status and
+  effective capacity are unchanged.
+
 ## 0.28.1 — 2026-12-17
 
 ### Fixed

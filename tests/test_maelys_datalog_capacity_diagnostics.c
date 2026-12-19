@@ -126,8 +126,11 @@ static int batches(void) {
     maelys_datalog_result_t *result=NULL;maelys_datalog_diagnostic_t diag=MAELYS_DATALOG_DIAGNOSTIC_INIT;
     CHECK(maelys_datalog_session_solve(session,facts,edb+1,&result,&diag)==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     CHECK(!capacity("input batch EDB +1",&diag,MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS,edb+1,edb));CHECK(diag.code==MAELYS_DATALOG_DIAG_OPERATION_REJECTED);CHECK(strstr(diag.message,"before deduplication"));CHECK(!result);
+    CHECK(!(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE));
     CHECK(maelys_datalog_session_solve(session,facts,per+1,&result,&diag)==MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     CHECK(!capacity("input batch per predicate +1",&diag,MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED,per+1,per));CHECK(strstr(diag.message,"per-predicate fact limit"));CHECK(diag.code==MAELYS_DATALOG_DIAG_OPERATION_REJECTED);CHECK(!result);
+    CHECK(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE);
+    CHECK(!strcmp(diag.predicate, "seed") && diag.arity == 1);
     CHECK(!maelys_datalog_session_solve(session,facts,1,&result,&diag));CHECK(!maelys_datalog_result_free(result));CHECK(!maelys_datalog_session_free(session));
     maelys_datalog_session_config_t *config=NULL;CHECK(!maelys_datalog_session_config_create(&config));
     maelys_datalog_session_resource_request_t resources=MAELYS_DATALOG_RESOURCE_REQUEST_INIT;resources.capacity_mask=MAELYS_DATALOG_CAPACITY_INPUT_FACTS;resources.input_facts=1;

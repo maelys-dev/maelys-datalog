@@ -400,7 +400,10 @@ static void explain_fact_rejection(
                       index, fact->predicate, MAELYS_DATALOG_MAX_EDB_FACTS);
     } else if (session->edb.facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
         if (diagnostic) {
-            diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY;
+            diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY |
+                                   MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
+            snprintf(diagnostic->predicate, sizeof(diagnostic->predicate), "%s", fact->predicate);
+            diagnostic->arity = fact->arity;
             diagnostic->limit_kind = MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED;
             diagnostic->observed_count = session->edb.facts_per_pred[pid] + 1u;
             diagnostic->limit = MAELYS_DATALOG_MAX_FACTS_PER_PRED;
