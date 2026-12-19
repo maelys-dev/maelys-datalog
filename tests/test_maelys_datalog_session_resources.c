@@ -139,7 +139,14 @@ static void agreement(void) {
     maelys_datalog_fact_t f=fact(12);maelys_datalog_result_t *result;
     OK(maelys_datalog_session_solve(a,&f,1,&result,NULL));size_t n;OK(maelys_datalog_result_derived_fact_count(result,&n));CHECK(n==1);OK(maelys_datalog_result_free(result));
     unsigned prior=commits;overflow_emit=1;
-    CHECK(maelys_datalog_session_solve(a,&f,1,&result,NULL)==FULL && !result && commits==prior);overflow_emit=0;
+    CHECK(maelys_datalog_session_solve(a,&f,1,&result,NULL)==FULL && !result && commits==prior);
+    /* A session-wide IDB bound must not masquerade as a relation overflow. */
+    maelys_datalog_diagnostic_t diag=MAELYS_DATALOG_DIAGNOSTIC_INIT;
+    CHECK(maelys_datalog_session_solve(a,&f,1,&result,&diag)==FULL && !result && commits==prior);
+    overflow_emit=0;
+    CHECK((diag.present & MAELYS_DATALOG_DIAGNOSTIC_CAPACITY) &&
+          !(diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE));
+    CHECK(diag.limit_kind==MAELYS_DATALOG_LIMIT_MAX_IDB_FACTS && diag.limit==2 && diag.observed_count==3);
     OK(maelys_datalog_session_solve(a,&f,1,&result,NULL));OK(maelys_datalog_result_free(result));
     OK(maelys_datalog_session_free(a));OK(maelys_datalog_session_free(b));
     fail_prepare=1;unsigned d=destroys;

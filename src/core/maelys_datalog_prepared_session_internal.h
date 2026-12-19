@@ -5,6 +5,7 @@
 #include "src/core/maelys_datalog_edb.h"
 #include "src/core/maelys_datalog_edb_internal.h"
 #include "src/core/maelys_datalog_prepared_session.h"
+#include <string.h>
 
 #define MAELYS_DATALOG_MAX_INPUT_SYMBOLS \
     (MAELYS_DATALOG_MAX_EDB_FACTS * MAELYS_DATALOG_MAX_TERMS)
@@ -61,12 +62,28 @@ maelys_result_t maelys_datalog_prepared_session_materialize_inputs_diagnosed(
     maelys_datalog_internal_prepared_session_t *, const maelys_datalog_fact_t *, size_t,
     char *message, size_t message_capacity);
 
+/* A relation overflow is reported from the immutable registry. The input
+ * candidate can be rolled back and provider-owned names can go out of scope. */
+static inline void maelys_datalog_report_relation_limit(
+    maelys_datalog_diagnostic_t *diag, const maelys_datalog_predicate_entry_t *predicate,
+    size_t observed, size_t limit) {
+    if (!diag) return;
+    _Static_assert(sizeof(predicate->name) <= sizeof(diag->predicate), "predicate diagnostic capacity");
+    diag->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY | MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
+    diag->limit_kind = MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED;
+    diag->observed_count = observed;
+    diag->limit = limit;
+    memcpy(diag->predicate, predicate->name, strlen(predicate->name) + 1u);
+    diag->arity = predicate->arity;
+}
+
 /* Validated, unique dynamic facts in a frozen private vocabulary. map has
  * MAX_SYMBOLS entries and belongs to the caller's transient scratch. */
 maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     maelys_datalog_internal_prepared_session_t *,
     const maelys_datalog_internal_fact_t *, size_t,
-    const maelys_datalog_symbol_table_t *, maelys_datalog_symbol_id_t *map);
+    const maelys_datalog_symbol_table_t *, maelys_datalog_symbol_id_t *map,
+    maelys_datalog_diagnostic_t *diagnostic);
 
 /* Execute the already canonicalized EDB and acquire its result lease. */
 maelys_result_t maelys_datalog_prepared_session_solve_materialized_ex(

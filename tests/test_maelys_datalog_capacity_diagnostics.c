@@ -133,24 +133,29 @@ static int batches(void) {
     CHECK(!strcmp(diag.predicate, "seed") && diag.arity == 1);
     CHECK(!strcmp(diag.phase, "input"));
 
-    /* A full relation rejects even a duplicate on the ordinary input path. */
+    /* Exercise a different name and arity. Ordinary input checks the bound
+     * before deduplication, even if the last fact is a duplicate. */
     maelys_datalog_input_edb_t *buffer = NULL;
     CHECK(!maelys_datalog_input_edb_create(&buffer));
-    CHECK(!maelys_datalog_input_edb_add_facts(buffer, facts, per, NULL));
+    maelys_datalog_fact_t quad = {.predicate = "quad", .arity = 4};
+    for (size_t i = 1; i < 4; ++i) quad.terms[i] = facts[0].terms[0];
+    for (size_t i = 0; i < per; ++i) {
+        quad.terms[0] = facts[i].terms[0];
+        CHECK(!maelys_datalog_input_edb_add_facts(buffer, &quad, 1, NULL));
+    }
     CHECK(!maelys_datalog_session_solve_edb(session, buffer, &result, &diag));
     CHECK(!maelys_datalog_result_free(result));
-    CHECK(!maelys_datalog_input_edb_add_facts(buffer, facts, 1, NULL));
+    CHECK(!maelys_datalog_input_edb_add_facts(buffer, &quad, 1, NULL));
     CHECK(maelys_datalog_session_solve_edb(session, buffer, &result, &diag) ==
           MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !result);
     CHECK(!capacity("buffered input +1", &diag, MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, per+1, per));
     CHECK((diag.present & MAELYS_DATALOG_DIAGNOSTIC_PREDICATE) && !strcmp(diag.phase, "input"));
-    CHECK(!strcmp(diag.predicate, "seed") && diag.arity == 1);
+    CHECK(!strcmp(diag.predicate, "quad") && diag.arity == 4);
     CHECK(!maelys_datalog_input_edb_free(buffer));
 
     /* Both input relations fit. Only their distinct derived union overflows. */
-    facts[per].predicate = "quad";
-    facts[per].arity = 4;
-    for (size_t i = 1; i < 4; ++i) facts[per].terms[i] = facts[0].terms[0];
+    quad.terms[0] = facts[per].terms[0];
+    facts[per] = quad;
     CHECK(maelys_datalog_session_solve(session, facts, per+1, &result, &diag) ==
           MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE && !result);
     CHECK(!capacity("derived union +1", &diag, MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED, per+1, per));

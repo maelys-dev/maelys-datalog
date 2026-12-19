@@ -19,6 +19,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 
 struct maelys_datalog_session_config {
     uint64_t required_capabilities;
@@ -224,7 +225,9 @@ struct maelys_datalog_backend_output {
     maelys_datalog_status_t error;
     uint64_t work;
     size_t filter_count, filter_cost;
-    int derived_quota;
+    /* Preserve the first host rejection even when the provider ignores it. */
+    bool derived_quota, relation_quota;
+    maelys_datalog_predicate_id_t overflow_predicate;
 };
 struct maelys_datalog_prepared_explanation {
     maelys_datalog_result_t *owner;
@@ -291,8 +294,11 @@ maelys_datalog_status_t maelys_datalog_backend_emit(maelys_datalog_backend_outpu
         out->derived_quota = s->resources.derived_facts < MAELYS_DATALOG_MAX_IDB_FACTS;
         return output_fail(out, MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
     }
-    if (result->per_predicate[fact.predicate_id] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED)
+    if (result->per_predicate[fact.predicate_id] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+        out->relation_quota = true;
+        out->overflow_predicate = fact.predicate_id;
         return output_fail(out, MAELYS_DATALOG_STATUS_PAYLOAD_TOO_LARGE);
+    }
     result->derived.facts[result->derived.count++] = fact;
     result->derived.sorted = 0;
     ++result->per_predicate[fact.predicate_id];
@@ -682,9 +688,16 @@ static maelys_datalog_status_t session_solve_materialized(maelys_datalog_session
     if (status == MAELYS_DATALOG_STATUS_OK && !s->borrows_inputs)
         status = (maelys_datalog_status_t)maelys_datalog_fact_set_sort(&result->derived);
     if (status != MAELYS_DATALOG_STATUS_OK) {
-        if (output.derived_quota && !(s->allocation && s->allocation->error))
-            resource_failure(diag, status, "derived_facts", s->resources.derived_facts + 1u,
-                             s->resources.derived_facts);
+        if (!(s->allocation && s->allocation->error)) {
+            if (output.derived_quota)
+                resource_failure(diag, status, "derived_facts", s->resources.derived_facts + 1u,
+                                 s->resources.derived_facts);
+            else if (output.relation_quota) {
+                maelys_datalog_predicate_id_t id = output.overflow_predicate;
+                maelys_datalog_report_relation_limit(diag, &s->inputs->prepared->registry.defs[id],
+                    result->per_predicate[id] + 1u, MAELYS_DATALOG_MAX_FACTS_PER_PRED);
+            }
+        }
         if (s->allocation) s->allocation->phase=ALLOCATION_ABORT;
         s->backend.destroy_result(s->state, result->state);
         if (s->allocation) allocation_sweep(s->allocation,0);

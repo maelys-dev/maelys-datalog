@@ -399,15 +399,8 @@ static void explain_fact_rejection(
                       "Invalid fact at index %zu (%.63s): EDB fact limit %u reached.",
                       index, fact->predicate, MAELYS_DATALOG_MAX_EDB_FACTS);
     } else if (session->edb.facts_per_pred[pid] >= MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
-        if (diagnostic) {
-            diagnostic->present |= MAELYS_DATALOG_DIAGNOSTIC_CAPACITY |
-                                   MAELYS_DATALOG_DIAGNOSTIC_PREDICATE;
-            snprintf(diagnostic->predicate, sizeof(diagnostic->predicate), "%s", fact->predicate);
-            diagnostic->arity = fact->arity;
-            diagnostic->limit_kind = MAELYS_DATALOG_LIMIT_MAX_FACTS_PER_PRED;
-            diagnostic->observed_count = session->edb.facts_per_pred[pid] + 1u;
-            diagnostic->limit = MAELYS_DATALOG_MAX_FACTS_PER_PRED;
-        }
+        maelys_datalog_report_relation_limit(diagnostic, &session->prepared->registry.defs[pid],
+            session->edb.facts_per_pred[pid] + 1u, MAELYS_DATALOG_MAX_FACTS_PER_PRED);
         input_message(message, message_capacity,
                       "Invalid fact at index %zu (%.63s): per-predicate fact limit %u reached.",
                       index, fact->predicate, MAELYS_DATALOG_MAX_FACTS_PER_PRED);
@@ -486,7 +479,8 @@ maelys_result_t maelys_datalog_prepared_session_materialize_inputs_diagnosed_cap
 maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     maelys_datalog_internal_prepared_session_t *s,
     const maelys_datalog_internal_fact_t *facts, size_t count,
-    const maelys_datalog_symbol_table_t *vocabulary, maelys_datalog_symbol_id_t *map) {
+    const maelys_datalog_symbol_table_t *vocabulary, maelys_datalog_symbol_id_t *map,
+    maelys_datalog_diagnostic_t *diagnostic) {
     if (!s || !vocabulary || !map || (!facts && count)) return MAELYS_ERR_INVALID_ARGUMENT;
     if (s->active_result) return MAELYS_ERR_INVALID_STATE;
     if (count > s->input_capacity || count > s->pool_capacity) return MAELYS_ERR_PAYLOAD_TOO_LARGE;
@@ -516,9 +510,14 @@ maelys_result_t maelys_datalog_prepared_session_materialize_retained(
     }
     for (size_t i=0;i<count;++i) {
         const maelys_datalog_internal_fact_t *in=&facts[i];
-        if (in->predicate_id >= MAELYS_DATALOG_MAX_PREDICATES ||
-            ++s->edb.facts_per_pred[in->predicate_id] > MAELYS_DATALOG_MAX_FACTS_PER_PRED)
+        maelys_datalog_predicate_id_t id = in->predicate_id;
+        if (id >= MAELYS_DATALOG_MAX_PREDICATES)
             return reject_transaction(s,MAELYS_ERR_PAYLOAD_TOO_LARGE);
+        if (++s->edb.facts_per_pred[id] > MAELYS_DATALOG_MAX_FACTS_PER_PRED) {
+            maelys_datalog_report_relation_limit(diagnostic, &s->prepared->registry.defs[id],
+                s->edb.facts_per_pred[id], MAELYS_DATALOG_MAX_FACTS_PER_PRED);
+            return reject_transaction(s,MAELYS_ERR_PAYLOAD_TOO_LARGE);
+        }
         s->fact_pool[i]=*in;
         for (size_t t=0;t<in->arity;++t)
             if (maelys_datalog_fact_kind(in, t)==MAELYS_DATALOG_TERM_SYMBOL)
