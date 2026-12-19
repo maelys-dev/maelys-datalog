@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* A2. Review only. No definitions, installation or feature macro in this SDK.
- * A quota restricts a relation within its build profile. It does not partition
- * storage or authorize a larger relation. Raising the build limit needs another
- * proposal covering indexes, scratch space, stack and backend admission. */
+/* A2.1 proposal only. No installed definitions or feature macro.
+ * Individual bounds on a shared pool. A2.2 experiments with SMALL reference
+ * sessions only. Guaranteed shares are a separate, future opt-in. */
 #ifndef MAELYS_DATALOG_PROPOSED_PREDICATE_SESSION_QUOTAS_H
 #define MAELYS_DATALOG_PROPOSED_PREDICATE_SESSION_QUOTAS_H
 #include <maelys/datalog_resources.h>
@@ -12,7 +11,10 @@ extern "C" {
 
 /* Fixed v1 stride. A future layout requires a different setter. Keys compare
  * by exact name bytes and arity in the selected enabled policy. The bound is
- * inclusive. Zero forbids facts. Omission inherits MAX_FACTS_PER_PRED. */
+ * inclusive. Zero forbids facts. Omission inherits the profile default
+ * (64 SMALL, 256 LARGE). Allowed values are 0..128 SMALL, 0..256 LARGE.
+ * A relation may exceed 64 in SMALL without increasing either global pool.
+ * LARGE cannot raise its default. See bench/predicate-quotas/README.md. */
 typedef struct {
     const char *name;
     size_t arity;
@@ -23,7 +25,7 @@ typedef struct {
  * and names before returning. Config, plan and session never borrow the array.
  * Reject NULL config, missing nonempty array, NULL/empty names, arity above
  * MAX_ARITY or duplicate keys with INVALID_ARGUMENT. Above MAX_PREDICATES,
- * a name exceeding 63 bytes or max_facts above MAX_FACTS_PER_PRED gives
+ * a name exceeding 63 bytes or max_facts above the allowed range gives
  * PAYLOAD_TOO_LARGE. Validate count before walking the array. Failure retains
  * the previous request. Resource setters and quota setters are independent.
  *
@@ -38,15 +40,21 @@ typedef struct {
  * Resolve by program predicate index, never declaration order of overrides.
  * Snapshot at creation. Do not change program_info, authority, query visibility,
  * resources v1, descriptor layout or ABI. Keep the execution fingerprint
- * identical for absent, cleared or all-default quotas. For stricter limits
+ * identical for absent, cleared or all-default quotas. For non-default limits
  * include a domain-separated versioned sequence of (program index, bound)
  * in index order, omitting defaults, in execution identity only.
+ *
+ * program_info.max_facts_per_predicate and limit_get(MAX_FACTS_PER_PRED)
+ * keep reporting the unconfigured profile value. They cannot predict an
+ * opted-in session. Use the accessor below for that session. Consumers of
+ * a legacy backend continue to see the same program/build bounds.
  *
  * Storage is bounded at setup. Account for the resolved table in planning,
  * including alignment and caller storage. No heap fallback, per-fact allocation
  * or claimed reduction of reserved bytes. E (raw input), D (all derived facts),
  * symbols and dictionary bytes remain simultaneous, independent ceilings.
- * No sum-of-quotas admission rule and no borrowing from other predicates.
+ * Individual ceilings reserve no slots. Their sum may exceed E or D.
+ * Unused space in either pool remains available to its other relations.
  *
  * Preserve vocabulary checks on append. Apply EDB quotas during solve at the
  * existing relation guard, before duplicate detection on materialization.

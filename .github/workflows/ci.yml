@@ -220,6 +220,14 @@ jobs:
           python3 tools/check_native_reproducibility.py LARGE
           bash tools/check_python_binding.sh "$PWD/build/cmake-large" python large
 
+      - name: Check the proposed predicate ceiling model with both installed SDKs
+        run: |
+          for build in cmake cmake-large; do
+            sdk="$RUNNER_TEMP/predicate-model-$build"
+            cmake --install "build/$build" --prefix "$sdk"
+            sh bench/predicate-quotas/check.sh "$sdk"
+          done
+
       - name: Compile old and new resource callers and providers independently
         run: |
           bash tools/check_session_resource_history.sh "$PWD/build/cmake" SMALL "$RUNNER_TEMP/resource-matrix-SMALL"
