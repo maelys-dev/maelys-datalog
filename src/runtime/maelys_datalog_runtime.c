@@ -1299,7 +1299,7 @@ static maelys_datalog_status_t structured_valid(const maelys_datalog_prepared_ex
         return MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
     return MAELYS_DATALOG_STATUS_OK;
 }
-#include "maelys_datalog_explanation_json.inc"
+#include "src/runtime/maelys_datalog_explanation_json.inc"
 
 static const void *structured_payload(const maelys_datalog_prepared_explanation_t *p) {
     return (const unsigned char *)p + EXPLANATION_HEADER_BYTES;
