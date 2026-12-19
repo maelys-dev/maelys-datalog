@@ -9,10 +9,17 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
-- Report the predicate name, arity, attempted count and effective limit when
-  a relation exceeds its fact limit during input materialization or backend
-  emission. This includes retained inputs and window updates. Existing
-  messages, status codes and capacity limits are unchanged.
+- Include the predicate name and arity in structured diagnostics for
+  per-relation input overflows, including retained transactions and window
+  updates. Host-detected per-relation overflows during external backend
+  emission also report the name, arity, attempted count and effective limit.
+  Existing messages, status codes and capacity limits are unchanged.
+
+### Documentation
+
+- Explain how to lower a session's total input and derived fact reserves while
+  keeping the profile's per-relation ceiling. Add runnable examples for C,
+  JavaScript and Python.
 
 ## 0.28.1 — 2026-12-17
 

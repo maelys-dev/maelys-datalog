@@ -232,15 +232,45 @@ static void arenas(void) {
     OK(maelys_datalog_session_config_free(c));
 }
 static void compiled_facts(void) {
-    const char *text="root(7). seen(X) :- root(X).";maelys_datalog_policy_t *p;
-    OK(maelys_datalog_policy_load_inline("resources","root",text,strlen(text),&p,NULL));
-    maelys_datalog_session_config_t *c=config(0,1,0,0);maelys_datalog_session_t *s;
-    maelys_datalog_session_storage_plan_t no_facts=plan(c), with_facts=MAELYS_DATALOG_SESSION_PLAN_INIT;
-    OK(maelys_datalog_session_storage_requirements_configured(p,0,c,&with_facts,NULL));
-    CHECK(with_facts.host_bytes>no_facts.host_bytes); /* min(B, E + F), not E alone */
-    OK(maelys_datalog_session_create_configured(p,0,c,&s));maelys_datalog_result_t *res;
-    OK(maelys_datalog_session_solve(s,NULL,0,&res,NULL));size_t n;OK(maelys_datalog_result_derived_fact_count(res,&n));CHECK(n==1);
-    OK(maelys_datalog_result_free(res));OK(maelys_datalog_session_free(s));OK(maelys_datalog_session_config_free(c));OK(maelys_datalog_policy_free(p));
+    size_t ceiling;
+    OK(maelys_datalog_limit_get(MAELYS_DATALOG_LIMIT_MAX_EDB_FACTS, &ceiling));
+    maelys_datalog_session_config_t *config_with_room = config(ceiling - 7, 8, 0, 0);
+    maelys_datalog_session_storage_plan_t empty = plan(config_with_room);
+    size_t bytes[3];
+    for (size_t count = 6; count <= 8; ++count) {
+        char source[128] = "seen(X) :- root(X).";
+        for (size_t i = 0; i < count; ++i) {
+            size_t used = strlen(source);
+            int written = snprintf(source + used, sizeof(source) - used, " root(%zu).", i);
+            CHECK(written > 0 && (size_t)written < sizeof(source) - used);
+        }
+        maelys_datalog_policy_t *compiled = NULL;
+        OK(maelys_datalog_policy_load_inline("resources", "root", source, strlen(source), &compiled, NULL));
+        maelys_datalog_session_storage_plan_t with_facts = MAELYS_DATALOG_SESSION_PLAN_INIT;
+        OK(maelys_datalog_session_storage_requirements_configured(
+            compiled, 0, config_with_room, &with_facts, NULL));
+        bytes[count - 6] = with_facts.host_bytes;
+
+        if (count == 7) {
+            maelys_datalog_session_t *session = NULL;
+            maelys_datalog_session_resources_t effective = MAELYS_DATALOG_RESOURCES_INIT;
+            OK(maelys_datalog_session_create_configured(compiled, 0, config_with_room, &session));
+            OK(maelys_datalog_session_get_resources(session, &effective));
+            CHECK(effective.input_facts == ceiling - 7 && effective.derived_facts == 8);
+            maelys_datalog_result_t *result = NULL;
+            OK(maelys_datalog_session_solve(session, NULL, 0, &result, NULL));
+            size_t derived;
+            OK(maelys_datalog_result_derived_fact_count(result, &derived));
+            CHECK(derived == count);
+            OK(maelys_datalog_result_free(result));
+            OK(maelys_datalog_session_free(session));
+        }
+        OK(maelys_datalog_policy_free(compiled));
+    }
+    /* With the same dynamic reserve, the pool grows until E + F reaches the
+     * profile ceiling, then saturates. Check the plan without ABI byte constants. */
+    CHECK(empty.host_bytes < bytes[0] && bytes[0] < bytes[1] && bytes[1] == bytes[2]);
+    OK(maelys_datalog_session_config_free(config_with_room));
 }
 static void diagnostics(void) {
     maelys_datalog_session_config_t *c=config(2,2,1,3);
