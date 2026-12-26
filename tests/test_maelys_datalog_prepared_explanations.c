@@ -327,6 +327,12 @@ int main(void) {
          * not grant permission to interpret the backend's workspace. */
         maelys_datalog_explanation_info_t unsupported_info;
         maelys_datalog_filter_statistics_t unsupported_stats;
+        size_t untouched = 123;
+        assert(maelys_datalog_prepared_explanation_write_json_v1(p[i], NULL, 0, &untouched)
+               == MAELYS_DATALOG_STATUS_UNSUPPORTED);
+        assert(maelys_datalog_result_explain_cached_json_v1_diagnosed(
+            result, kind, "allow", value, 1, NULL, 0, &untouched, NULL) == MAELYS_DATALOG_STATUS_UNSUPPORTED);
+        assert(untouched == 123);
         assert(maelys_datalog_prepared_explanation_info(p[i], &unsupported_info) == MAELYS_DATALOG_STATUS_UNSUPPORTED);
         assert(maelys_datalog_result_filter_statistics(result, &unsupported_stats) == MAELYS_DATALOG_STATUS_UNSUPPORTED);
         assert(maelys_datalog_result_prepare_explanation(result, kind, "allow", value, 1, storage[i], bytes[i], &sentinel) == MAELYS_DATALOG_STATUS_INVALID_STATE);

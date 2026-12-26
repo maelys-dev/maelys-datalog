@@ -153,6 +153,31 @@ specified prepared paths. External providers and callbacks must establish their
 own guarantees; ABI compatibility alone does not establish zero allocation,
 performance or support for every window operation.
 
+### Structured explanation snapshots
+
+The [JavaScript](../bindings/javascript/README.md#structured-explanations) and
+[Python](../bindings/python/README.md#structured-explanations) structured
+methods add a versioned copy of the reference backend's proof or obstacles.
+The snapshot owns its values and remains usable after result closure. Local
+IDs, substitutions and supports have meaning within that explanation only.
+A truncated search carries no guarantee of exhaustive reasons. Applications
+must filter potentially sensitive evidence before exposing it to users.
+
+While the result is open, C consumers can use
+[`datalog_program.h`](../include/maelys/datalog_program.h) to look up the
+corresponding normalized rule in the same session. Get the program with
+`maelys_datalog_session_program` and pass `ruleId - 1` to
+`maelys_datalog_program_rule`. For a filter, `bodyIndex` selects the literal
+with its `filter_name`, `filter_semantic_id` and pattern. JSON v1 reports
+the registered name in `filterKind`. The C views retain the numeric catalog
+slot. The bindings expose no program rules or policy identity in a snapshot.
+
+The SDK feature macro `MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1` identifies
+the two new writers. Existing C record layouts, backend ABIs, fingerprints,
+text documents and result leases are unchanged. Both bindings require matching
+SDK builds. The JavaScript package must pair its runtime adapters and private
+protocol 3 transports from the same build.
+
 ### Compatibility decision for input validation at append
 
 The 0.22.0 Python contract reported vocabulary errors at solve. On

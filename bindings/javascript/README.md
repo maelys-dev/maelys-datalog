@@ -100,6 +100,73 @@ An EDB frozen by an earlier successful solve still requires `reset()`.
 Conversion buffers, JavaScript objects, returned strings and explanation text
 still allocate. Explanation workspace is opt-in.
 
+### Structured explanations
+
+```javascript
+const proof = result.explainTrueStructured("can_read", ["alice", "design"]);
+const why = result.explainFalseStructured("can_read", ["bob", "design"]);
+if (why.status === "complete") {
+  const kinds = why.obstacles.map(obstacle => obstacle.kind);
+}
+```
+
+The two methods return a detached snapshot from the reference backend.
+The result must be open when called. The copy survives closure, a later solve
+and changes to other copies. Existing text methods keep their original output.
+Unknown query symbols raise `NOT_FOUND`. A kind outside a configured mask
+raises `UNSUPPORTED`. A failed call yields no decision.
+
+Both shapes use `schemaVersion` 1 and the same field names across languages.
+Use `containsFact` to test membership. In `why-true`, `found` reports whether
+the engine derived the fact. An input or policy fact can be present and still
+give `not-derived` with an empty list of steps. In `why-false`, `found` covers
+all three origins. A present fact gives `not-applicable` and its `queryOrigin`.
+Check `truncated` before interpreting steps or obstacles. A bounded search
+can be incomplete.
+
+| `kind` | `status` | Records |
+|---|---|---|
+| `why-true` | `complete`, `not-derived` or `truncated` | `steps` in native order, with `ruleId`, `fact` and `premises` |
+| `why-false` | `complete`, `not-applicable` or `truncated` | `query`, `queryOrigin`, `summary`, `obstacles` and search counters |
+
+A positive premise includes its `kind`, `bodyIndex`, `origin` and `parentStep`
+(a zero-based index or `null`). It carries an `atom`, a comparison or a filter.
+Aggregate premises also carry `projectedVariable` and `aggregateValue`.
+An obstacle records `ruleId`, `depth`, `target`, `bindings`, `supports`, `bodyIndex`
+and `origin`. Its `kind` selects a pattern with `unboundTermMask`, a comparison
+(`op`, `lhs`, `rhs`) or a filter (`filterKind`, `filterProgramIndex`, `filterValue`).
+Aggregate mismatches include `observed` and `expected`. A binding pairs
+`variable` and `value`. A support records `bodyIndex`, `origin` and `fact`.
+Origins are `edb`, `idb`, `policy-fact` or `null`. Rule IDs start at one.
+Treat rule, step and variable identifiers as local to the snapshot.
+The bindings do not expose program rules and a snapshot carries no policy
+identity, so never persist these numbers or match them against another policy.
+
+`filterKind` is the registered filter name, such as `starts_with`. Numeric
+catalog slots depend on registration order. `filterProgramIndex` is the
+zero-based index of the compiled filter in this program. Two uses of the
+same name can have different patterns and indices. Keep this index local
+to the snapshot too.
+
+Negative explanations also carry `candidateRuleCount`, `substitutionCount`,
+`filterCostUnits` and the `limitHits` bit mask (1 candidate rules, 2 substitutions,
+4 depth, 8 diagnostics, 16 filter cost). `summary` is `no-candidate-rule` or
+`null`. `not-applicable` means the fact was found.
+
+Facts contain `predicate` and `terms`. Symbols are strings, booleans stay
+booleans and integer terms use `bigint`. Unbound pattern terms have the shape
+`{"variable": 0}`. Use an explicit bigint conversion for JSON.stringify.
+
+These records can reveal other principals, policy constants and intermediate
+facts. Filter them before display or logging. Business reason codes and
+localization belong to the application. The binding copies native views via
+the SDK JSON v1 writers, which encode integers as `{"integer":"42"}`.
+Both binding builds require `MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1`.
+Without a workspace the binding allocates one temporary arena and releases
+the prepared handle on success and on failure. With a workspace, text and
+structured calls share a single prepared explanation for the same typed
+query, kind and result generation. Output conversion and copies allocate.
+
 ### Input EDB validation
 
 With one enabled policy, `addFact` and `addFacts` check predicate membership,
@@ -169,7 +236,7 @@ successful transaction. The binding reserves an arena and fact-conversion storag
 at attachment; the shared C transport allocates nothing during base reads,
 replace/apply, queries and result release. JS arrays, encoded text and copied
 outputs still allocate. Reference solving still recomputes IDB. The private wire
-protocol is version 2, so these sources reject an older transport explicitly.
+protocol is version 3, so these sources reject an older transport explicitly.
 
 See the shared binding transaction contract. This feature
 does not expose window adapters or change any public C/backend ABI.

@@ -216,6 +216,47 @@ export class ResultTerm {
   readonly value: number | bigint | boolean;
   resolve(): Value;
 }
+/** Detached snapshots. Rule, variable and step IDs are local to this explanation.
+ * Facts, substitutions and support records can contain sensitive values. */
+export type ExplanationOrigin = 'edb' | 'idb' | 'policy-fact' | null;
+export interface ExplanationFact { predicate: string; terms: Value[] }
+export interface ExplanationPattern { predicate: string; terms: (Value | {variable: number})[] }
+interface ExplanationComparison { op: '=' | '!=' | '<' | '<=' | '>' | '>='; lhs: Value; rhs: Value }
+/** The registered filter name and a zero-based program-local pattern index. */
+interface ExplanationFilter { filterKind: string; filterProgramIndex: number; filterValue: Value }
+interface ExplanationBody { bodyIndex: number; origin: ExplanationOrigin }
+export type ExplanationPremise = ExplanationBody & {parentStep: number | null} & (
+  | {kind: 'positive' | 'negative-absence'; atom: ExplanationFact}
+  | ({kind: 'comparison-true'} & ExplanationComparison)
+  | ({kind: 'filter-true'} & ExplanationFilter)
+  | {kind: 'count' | 'min' | 'max' | 'sum'; atom: ExplanationPattern;
+     projectedVariable: number; aggregateValue: bigint}
+);
+export interface ExplanationStep { ruleId: number; fact: ExplanationFact; premises: ExplanationPremise[] }
+interface ExplanationMatch { pattern: ExplanationPattern; unboundTermMask: number }
+export type ExplanationObstacle = ExplanationBody & {
+  ruleId: number; depth: number; target: ExplanationFact;
+  bindings: {variable: number; value: Value}[];
+  supports: (ExplanationBody & {fact: ExplanationFact})[];
+} & (
+  | ({kind: 'comparison-false'} & ExplanationComparison)
+  | ({kind: 'filter-false'} & ExplanationFilter)
+  | ({kind: 'positive-no-match' | 'negative-contradicted' | 'recursive-no-base-support'
+           | 'min-empty' | 'max-empty'} & ExplanationMatch)
+  | ({kind: 'count-mismatch' | 'min-mismatch' | 'max-mismatch' | 'sum-mismatch';
+      observed: Value; expected: Value} & ExplanationMatch)
+);
+interface ExplanationSnapshot { schemaVersion: 1; found: boolean; truncated: boolean }
+export interface TrueExplanation extends ExplanationSnapshot {
+  kind: 'why-true'; status: 'not-derived' | 'complete' | 'truncated';
+  steps: ExplanationStep[];
+}
+export interface FalseExplanation extends ExplanationSnapshot {
+  kind: 'why-false'; status: 'not-applicable' | 'complete' | 'truncated';
+  query: ExplanationFact; queryOrigin: ExplanationOrigin; summary: 'no-candidate-rule' | null;
+  limitHits: number; candidateRuleCount: number; substitutionCount: number; filterCostUnits: number;
+  obstacles: ExplanationObstacle[];
+}
 /** A leased snapshot with query, enumeration and canonical explanations. */
 export class SolveResult implements Disposable {
   private constructor();
@@ -228,6 +269,8 @@ export class SolveResult implements Disposable {
   /** Return result-bound terms whose resolve() requires this result to stay open. */
   enumerateRaw(predicate: string, arity: number): ResultTerm[][];
   resolveTerm(term: ResultTerm): Value;
+  explainTrueStructured(predicate: string, terms: readonly InputValue[]): TrueExplanation;
+  explainFalseStructured(predicate: string, terms: readonly InputValue[]): FalseExplanation;
   explainTrue(predicate: string, terms: readonly InputValue[]): string;
   explainFalse(predicate: string, terms: readonly InputValue[]): string;
   close(): void;

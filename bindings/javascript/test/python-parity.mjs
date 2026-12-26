@@ -35,12 +35,21 @@ for (const testcase of cases) for (const explanations of [0,3]) {
       const result=rules.solve(edb,{explanations});
       const actual={answers:testcase.queries.map(q=>result.containsFact(q.predicate,q.terms)),
         documents:testcase.documents.map(q=>result[q.kind==='true'?'explainTrue':'explainFalse'](q.predicate,q.terms)),
+        // Only small integer fixture terms here. Each binding separately checks int64 extremes.
+        structured:testcase.documents.map(q=>JSON.parse(JSON.stringify(
+          result[q.kind==='true'?'explainTrueStructured':'explainFalseStructured'](q.predicate,q.terms),
+          (_,v)=>typeof v==='bigint'?Number(v):v))),
         policy:rules.fingerprint,execution:result.executionFingerprint,
         counts:rules.programCounts(),policyAtomLimits:[engine.limits.maxPolicyAtoms,engine.limits.maxPolicyAtomBytes]};
       assert.deepEqual(actual,expected);
     }finally{engine.close();}
   }
   const state=testcase.domain==='js_document_access'?'complete':'truncated';
+  for(const proof of expected.structured) {
+    assert.equal(proof.status,state);
+    assert.equal(proof.truncated,state==='truncated');
+    if(proof.truncated && proof.kind==='why-false') assert.ok(proof.limitHits);
+  }
   for(const document of expected.documents) assert.match(document,new RegExp(`status=${state}`));
 }
 console.log('Python/native Node/WASM: decisions, fingerprints, complete and truncated explanations agree byte-for-byte (workspace off/on)');

@@ -58,6 +58,27 @@ MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_prepared_explanation_p
     const maelys_datalog_prepared_explanation_t *prepared, size_t index, maelys_datalog_explanation_premise_view_t *out_premise);
 MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_prepared_explanation_obstacle(
     const maelys_datalog_prepared_explanation_t *prepared, size_t index, maelys_datalog_explanation_obstacle_view_t *out_obstacle);
+
+/* JSON v1 projection of the views above, canonical reference backend only.
+ * UTF-8 symbols (INVALID_FIELD on invalid encodings), booleans, exact signed
+ * integers as {"integer":"decimal"} and pattern variables as {"variable":id}.
+ * Schema and examples in the binding READMEs. Sensitive facts may be present.
+ * Both operations use caller output, allocate nothing and never re-solve.
+ * NULL text with zero capacity measures bytes without NUL. Short buffers return
+ * PAYLOAD_TOO_LARGE, set required excluding NUL and write only text[0] = 0
+ * when capacity permits. Outputs must be disjoint from each other, inputs,
+ * handles and live workspaces. The prepared handle remains caller-leased. */
+#define MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1 1
+MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_prepared_explanation_write_json_v1(
+    const maelys_datalog_prepared_explanation_t *prepared,
+    char *text, size_t capacity, size_t *required);
+/* Session workspace opt-in only. Shares the direct-text cache, eviction,
+ * diagnostics and result lease. Unreserved kinds (including sessions without
+ * a workspace) return UNSUPPORTED. No implicit workspace allocation. */
+MAELYS_DATALOG_API maelys_datalog_status_t maelys_datalog_result_explain_cached_json_v1_diagnosed(
+    const maelys_datalog_result_t *result, maelys_datalog_explanation_kind_t kind,
+    const char *predicate, const maelys_datalog_value_t *terms, size_t arity,
+    char *text, size_t capacity, size_t *required, maelys_datalog_diagnostic_t *diagnostic);
 #ifdef __cplusplus
 }
 #endif

@@ -3,10 +3,14 @@
 #include <maelys/datalog.h>
 #include <maelys/datalog_resources.h>
 #include <maelys/datalog_inputs.h>
+#include <maelys/datalog_explanations.h>
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
 
+#if !defined(MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1) || !MAELYS_DATALOG_HAS_EXPLANATION_JSON_V1
+#error "JavaScript requires an SDK with structured explanation JSON v1"
+#endif
 #if !defined(MAELYS_DATALOG_HAS_MANIFEST_BUFFER) || !MAELYS_DATALOG_HAS_MANIFEST_BUFFER
 #error "JavaScript requires an SDK with policy_load_manifest_buffer (after v0.13.0)"
 #endif
@@ -27,7 +31,7 @@ enum { POLICY = 1, EDB, SESSION, RESULT, INPUTS };
 typedef struct handle {
     struct handle *next;
     uint32_t id, parent, kind, result_id;
-    uint32_t input_policy_index;
+    uint32_t input_policy_index, explanation_kinds;
     int frozen;
     union { maelys_datalog_policy_t *policy; maelys_datalog_input_edb_t *edb;
             maelys_datalog_session_t *session; } p;
@@ -242,12 +246,50 @@ static uint64_t wide(const uint32_t *w) { return (uint64_t)w[0] | ((uint64_t)w[1
 #define TRY(call) do { int step = (call); if (step) return step; } while (0)
 #define TEXT(i) span(text, bytes, w[i], w[(i) + 1])
 #define HANDLE(var, id, type) handle *var = lookup(c, id, type); if (!var) return CLOSED
+/* One search per request. Unconfigured sessions borrow a temporary arena.
+ * In either mode, only the detached JSON bytes leave this function. */
+static int structured(maelys_js_context *c, handle *h, maelys_datalog_explanation_kind_t kind,
+                      const maelys_datalog_fact_t *f) {
+    maelys_datalog_prepared_explanation_t *p = NULL;
+    size_t required = 0;
+    void *arena = NULL;
+    if (!h->explanation_kinds) {
+        size_t size, alignment;
+        TRY(maelys_datalog_result_explanation_storage_requirements(h->result, kind, &size, &alignment));
+        if (alignment > _Alignof(max_align_t)) return INTERNAL;
+        arena = malloc(size);
+        if (!arena) return INTERNAL;
+        int rc = maelys_datalog_result_prepare_explanation_diagnosed(h->result, kind,
+            f->predicate, f->terms, f->arity, arena, size, &p, &c->diagnostic);
+        if (rc) { free(arena); return rc; }
+    }
+    int rc = OK;
+    size_t capacity = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        rc = p ? maelys_datalog_prepared_explanation_write_json_v1(p, c->owned_text, capacity, &required)
+               : maelys_datalog_result_explain_cached_json_v1_diagnosed(h->result, kind,
+                   f->predicate, f->terms, f->arity, c->owned_text, capacity, &required, &c->diagnostic);
+        if (rc || pass) break;
+        if (required >= UINT32_MAX) { rc = TOO_LARGE; break; }
+        capacity = required + 1;
+        c->owned_text = malloc(capacity);
+        if (!c->owned_text) { rc = INTERNAL; break; }
+    }
+    if (p) {
+        int released = maelys_datalog_prepared_explanation_release(p);
+        if (!rc) rc = released;
+        free(arena);
+    }
+    if (!rc) c->text = c->owned_text;
+    return rc;
+}
+
 static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32_t n,
                     const char *text, uint32_t bytes) {
     REQUIRE((w || !n) && (text || !bytes));
     switch (op) {
     case 0:
-        REQUIRE(n == 0); c->words[0] = 2; c->words[1] = MAELYS_DATALOG_PUBLIC_API_VERSION;
+        REQUIRE(n == 0); c->words[0] = 3; c->words[1] = MAELYS_DATALOG_PUBLIC_API_VERSION;
         c->word_count = 2; return OK;
     case 1:
         REQUIRE(n == 0);
@@ -342,6 +384,7 @@ static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32
         int rc = maelys_datalog_session_config_create(&config);
         if (!rc) rc = maelys_datalog_session_config_set_required_capabilities(config, wide(w + 2));
         if (!rc) rc = maelys_datalog_session_config_set_work_limit(config, wide(w + 4));
+        h->explanation_kinds = w[6];
         if (!rc) rc = maelys_datalog_session_config_set_explanation_workspace(config, w[6]);
         maelys_datalog_session_resource_request_t resources = MAELYS_DATALOG_RESOURCE_REQUEST_INIT;
         resources.capacity_mask = w[7]; resources.input_facts = w[8]; resources.derived_facts = w[9];
@@ -403,7 +446,7 @@ static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32
         h->result_id = ++c->serial; edb->frozen = 1;
         c->words[0] = h->result_id; c->word_count = 1; return OK;
     }
-    case 16: case 19: {
+    case 16: case 19: case 27: {
         uint32_t prefix = op == 16 ? 1 : 2;
         REQUIRE(n == prefix + MAELYS_JS_FACT_WORDS); HANDLE(h, w[0], RESULT);
         REQUIRE(op == 16 || w[1] == 1 || w[1] == 2);
@@ -416,6 +459,7 @@ static int dispatch(maelys_js_context *c, uint32_t op, const uint32_t *w, uint32
         }
         size_t required = 0;
         maelys_datalog_explanation_kind_t kind = (maelys_datalog_explanation_kind_t)w[1];
+        if (op == 27) return structured(c, h, kind, f);
         TRY(maelys_datalog_result_explain_text_diagnosed(h->result, kind,
             f->predicate, f->terms, f->arity, NULL, 0, &required, &c->diagnostic));
         if (required >= UINT32_MAX) return TOO_LARGE;

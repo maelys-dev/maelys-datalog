@@ -82,6 +82,25 @@ jobs:
       - name: Check module boundaries
         run: bash tools/check_module_boundaries.sh
 
+      - name: Check structured explanation negative controls under ASan and UBSan
+        if: runner.os == 'Linux'
+        run: |
+          for profile in SMALL LARGE; do
+            python3 tools/check_structured_explanation_mutations.py --profile "$profile" --output "$RUNNER_TEMP/structured-explanations-$profile"
+          done
+
+      - name: Preserve structured explanation negative controls
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: structured-explanation-mutations
+          path: |
+            ${{ runner.temp }}/structured-explanations-*/*.log
+            ${{ runner.temp }}/structured-explanations-*/results.json
+            ${{ runner.temp }}/structured-explanations-*/*/*.log
+            ${{ runner.temp }}/structured-explanations-*/*/mutation.patch
+          retention-days: 3
+
       - name: Rebuild caller-owned policy liveness negative controls
         if: runner.os == 'Linux'
         run: |

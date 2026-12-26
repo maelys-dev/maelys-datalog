@@ -1,4 +1,4 @@
-"""The Python text convenience owns exactly one native prepared explanation."""
+"""Text and structured copies reuse or release one native preparation."""
 
 import unittest
 from unittest.mock import patch
@@ -64,6 +64,86 @@ class PreparedExplanationTest(unittest.TestCase):
         self.edb.add_facts([("seed", ["alice"]), ("seed", ["mallory"]),
                             ("blocked", ["mallory"])])
         self.session = self.rules.prepare()
+
+    def test_structured_snapshots_and_cache(self):
+        for mask in (0, ExplanationKind.TRUE | ExplanationKind.FALSE):
+            with self.rules.prepare(explanations=mask) as session:
+                with session.solve(self.edb) as result:
+                    proof = result.explain_true_structured("allow", ["alice"])
+                    self.assertEqual((proof["schemaVersion"], proof["kind"], proof["status"]),
+                                     (1, "why-true", "complete"))
+                    self.assertTrue(proof["found"])
+                    self.assertFalse(proof["truncated"])
+                    premises = proof["steps"][0]["premises"]
+                    self.assertEqual([p["kind"] for p in premises], ["positive", "negative-absence"])
+                    self.assertEqual(premises[0]["origin"], "edb")
+                    self.assertIsNone(premises[0]["parentStep"])
+                    self.assertIn("document=why-true", result.explain_true("allow", ["alice"]))
+                    proof["steps"].clear()
+                    self.assertTrue(result.explain_true_structured("allow", ["alice"])["steps"])
+                    why = result.explain_false_structured("allow", ["mallory"])
+                    self.assertEqual(why["kind"], "why-false")
+                    self.assertFalse(why["found"])
+                    self.assertEqual(why["status"], "complete")
+                    self.assertEqual(why["obstacles"][0]["kind"], "negative-contradicted")
+                    self.assertEqual(why["obstacles"][0]["supports"][0]["fact"]["predicate"], "seed")
+                    self.assertEqual(why["obstacles"][0]["bindings"][0]["value"], "mallory")
+                    self.assertEqual(result.explain_false_structured("allow", ["alice"])["status"],
+                                     "not-applicable")
+                    self.assertEqual(result.explain_true_structured("allow", ["mallory"])["status"],
+                                     "not-derived")
+                    with self.assertRaises(MaelysDatalogError):
+                        result.explain_false_structured("allow", ["never-interned"])
+                with self.assertRaises(RuntimeError):
+                    result.explain_true_structured("allow", ["alice"])
+            self.assertEqual(why["query"]["terms"], ["mallory"])
+            self.assertEqual(premises[0]["atom"]["terms"], ["alice"])
+
+    def test_structured_rejections_preserve_text_diagnostics(self):
+        for mask in (0, ExplanationKind.TRUE):
+            with self.rules.prepare(explanations=mask) as session, session.solve(self.edb) as result:
+                for name, value in (("seed", "alice"), ("missing", "alice"), ("allow", "absent")):
+                    with self.subTest(mask=mask, predicate=name):
+                        with self.assertRaises(MaelysDatalogError) as text:
+                            result.explain_true(name, [value])
+                        with self.assertRaises(MaelysDatalogError) as structured:
+                            result.explain_true_structured(name, [value])
+                        self.assertEqual(structured.exception.status, text.exception.status)
+                        self.assertEqual(structured.exception.diagnostic, text.exception.diagnostic)
+
+    def test_structured_patterns_and_cycles(self):
+        cases = [
+            ("seed(X)", "positive-no-match", 0),
+            ("min(Y,seed(Y),X)", "min-empty", 1),
+            ("max(Y,seed(Y),X)", "max-empty", 1),
+            ("allow(X)", "recursive-no-base-support", 0),
+        ]
+        for body, kind, mask in cases:
+            with self.subTest(body=body), self.engine.load_inline_ruleset(
+                    "next_prepared", "example", f"allow(X) :- {body}.") as rules:
+                with rules.solve(rules.edb()) as result:
+                    obstacle = result.explain_false_structured("allow", [3])["obstacles"][0]
+                    self.assertEqual((obstacle["kind"], obstacle["unboundTermMask"]), (kind, mask))
+                    if mask:
+                        self.assertEqual(obstacle["pattern"]["terms"][-1], {"variable": 24})
+
+    def test_structured_values_and_failure_release(self):
+        terms = [-(2**63), 2**63 - 1, True, False, 'café"\\\n']
+        self.edb.add_facts([("seed", [v]) for v in terms])
+        with self.session.solve(self.edb) as result:
+            for v in terms:
+                proof = result.explain_true_structured("allow", [v])
+                actual = proof["steps"][0]["fact"]["terms"][0]
+                self.assertIs(type(actual), type(v))
+                self.assertEqual(actual, v)
+            spy = NativeSpy("prepared_explanation_write_json_v1")
+            with patch.object(binding, "lib", spy), self.assertRaises(MaelysDatalogError):
+                result.explain_true_structured("allow", ["alice"])
+            self.assertEqual(spy.calls[-1], "prepared_explanation_release")
+        with self.rules.prepare(explanations=ExplanationKind.TRUE) as session:
+            with session.solve(self.edb) as result:
+                with self.assertRaises(MaelysDatalogError):
+                    result.explain_false_structured("allow", ["mallory"])
 
     def test_session_workspace_uses_cached_text_without_a_per_call_arena(self):
         with self.session.solve(self.edb) as result:

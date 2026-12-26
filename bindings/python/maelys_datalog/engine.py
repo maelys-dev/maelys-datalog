@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+import json
 import os
 from enum import IntEnum, IntFlag
 import threading
@@ -1155,7 +1156,21 @@ class SolveResult:
         """
         return self._explain(lib.MAELYS_DATALOG_EXPLAIN_FALSE, predicate, terms)
 
-    def _explain(self, kind, predicate: str, terms: Sequence[object]) -> str:
+    def explain_true_structured(self, predicate: str, terms: Sequence[object]) -> dict:
+        """Copy a v1 proof snapshot. IDs are local and facts can be sensitive."""
+        return self._structured(lib.MAELYS_DATALOG_EXPLAIN_TRUE, predicate, terms)
+
+    def explain_false_structured(self, predicate: str, terms: Sequence[object]) -> dict:
+        """Copy a v1 obstacle snapshot. Truncation makes the search incomplete."""
+        return self._structured(lib.MAELYS_DATALOG_EXPLAIN_FALSE, predicate, terms)
+
+    def _structured(self, kind, predicate, terms) -> dict:
+        def decode_term(obj):
+            return int(obj["integer"]) if "integer" in obj else obj
+        return json.loads(self._explain(kind, predicate, terms, structured=True),
+                          object_hook=decode_term)
+
+    def _explain(self, kind, predicate: str, terms: Sequence[object], *, structured=False) -> str:
         self._require_open()
         name = _name(predicate, "predicate")
         normalized = _terms(terms)
@@ -1169,11 +1184,13 @@ class SolveResult:
             # Both calls address the same native one-entry cache. No CFFI arena
             # per explanation; conversion, output and Python strings still allocate.
             required = ffi.new("size_t *")
-            _check(lib.maelys_datalog_result_explain_text_diagnosed(
+            render = (lib.maelys_datalog_result_explain_cached_json_v1_diagnosed if structured
+                      else lib.maelys_datalog_result_explain_text_diagnosed)
+            _check(render(
                 self._result, kind, name, values, len(normalized), ffi.NULL, 0, required, diagnostic),
                 "prepare explanation", diagnostic)
             text = ffi.new("char[]", int(required[0]) + 1)
-            _check(lib.maelys_datalog_result_explain_text_diagnosed(
+            _check(render(
                 self._result, kind, name, values, len(normalized), text, int(required[0]) + 1, required, diagnostic),
                 "render explanation", diagnostic)
             return bytes(ffi.buffer(text, required[0])).decode("utf-8")
@@ -1195,6 +1212,13 @@ class SolveResult:
                 self._result, kind, name, values, len(normalized),
                 storage, size, prepared, diagnostic), "prepare explanation", diagnostic)
             required = ffi.new("size_t *")
+            if structured:
+                render = lib.maelys_datalog_prepared_explanation_write_json_v1
+                _check(render(prepared[0], ffi.NULL, 0, required), "measure structured explanation")
+                capacity = int(required[0]) + 1
+                text = ffi.new("char[]", capacity)
+                _check(render(prepared[0], text, capacity, required), "copy structured explanation")
+                return bytes(ffi.buffer(text, required[0])).decode("utf-8")
             _check(lib.maelys_datalog_prepared_explanation_text_size(prepared[0], required),
                    "read explanation text size")
             capacity = int(required[0]) + 1  # Native required length excludes NUL.

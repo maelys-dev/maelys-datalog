@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,12 +14,110 @@ const packageRoot = resolve(process.env.MAELYS_JS_PACKAGE || 'build/javascript-p
 const profile = process.env.MAELYS_PROFILE || 'small';
 const runtimes = (process.env.MAELYS_JS_RUNTIMES || 'node,wasm').split(',');
 const f = (predicate, ...terms) => ({ predicate, terms });
+const runNode = promisify(execFile);
 const documents = new Map();
 for (const runtime of runtimes) {
-  const api = await import(pathToFileURL(resolve(packageRoot, `src/${runtime}.mjs`)));
+  const moduleUrl = pathToFileURL(resolve(packageRoot, `src/${runtime}.mjs`)).href;
+  const api = await import(moduleUrl);
   const { Engine, Predicate: P, Status: S, MaelysDatalogError, Capability, ExplanationKind } = api;
-  test(`${runtime}: session sizing example`, () => sessionSizing(api, { profile }));
+  test(`${runtime}: session sizing example`, async () => {
+    if (runtime === 'wasm') {
+      await sessionSizing(api, { profile });
+      return;
+    }
+    // The native registry lives for the whole process. Give the standalone
+    // example its own registry, as when running it outside the contract suite.
+    const exampleUrl = new URL('./session-sizing-example.mjs', import.meta.url).href;
+    await runNode(process.execPath, ['--input-type=module', '--eval', `
+      const [, example, binding, profile] = process.argv;
+      const { sessionSizing } = await import(example);
+      await sessionSizing(await import(binding), { profile });
+    `, exampleUrl, moduleUrl, profile]);
+  });
   const status = expected => error => error instanceof MaelysDatalogError && error.status === expected;
+  test(runtime + ': structured explanations are independent typed snapshots', async t => {
+    const { rules, edb } = await basic(t);
+    const values = ['alice', 'café"\\\n', -(2n**63n), 2n**63n-1n, false, true];
+    edb.addFacts([...values.map(v => f('seed',v)), f('seed','bob'), f('blocked','bob')]);
+    for (const explanations of [0, ExplanationKind.TRUE | ExplanationKind.FALSE]) {
+      const session = rules.prepare({explanations}), result = session.solve(edb);
+      for (const v of values) {
+        const proof = result.explainTrueStructured('allow',[v]);
+        assert.equal(proof.schemaVersion,1);
+        assert.equal(proof.status,'complete');
+        assert.deepEqual(proof.steps[0].fact,f('allow',v));
+        assert.deepEqual(proof.steps[0].premises.map(p=>p.kind),['positive','negative-absence']);
+        proof.steps.length = 0;
+        assert.deepEqual(result.explainTrueStructured('allow',[v]).steps[0].premises[0].atom,f('seed',v));
+      }
+      for (const [predicate, origin] of [['seed', 'edb'], ['allow', 'idb']]) {
+        assert.equal(result.containsFact(predicate, ['alice']), true);
+        const proof = result.explainTrueStructured(predicate, ['alice']);
+        assert.equal(proof.found, origin === 'idb');
+        assert.equal(proof.status, origin === 'idb' ? 'complete' : 'not-derived');
+        const present = result.explainFalseStructured(predicate, ['alice']);
+        assert.equal(present.found, true);
+        assert.equal(present.status, 'not-applicable');
+        assert.equal(present.queryOrigin, origin);
+      }
+      const missing = result.explainFalseStructured('seed', [42n]);
+      assert.equal(missing.found, false);
+      assert.equal(missing.summary, 'no-candidate-rule');
+      const why = result.explainFalseStructured('allow',['bob']);
+      assert.equal(why.obstacles[0].kind,'negative-contradicted');
+      assert.deepEqual(why.obstacles[0].supports[0].fact,f('seed','bob'));
+      assert.equal(result.explainTrueStructured('allow',['bob']).status,'not-derived');
+      assert.equal(result.explainFalseStructured('allow',['alice']).status,'not-applicable');
+      for (const key of ['blocked', 'missing']) {
+        assert.throws(()=>result.explainTrueStructured(key,['bob']), error =>
+          error instanceof MaelysDatalogError && error.diagnostic.message==='unknown or non-query predicate');
+      }
+      assert.throws(()=>result.explainFalseStructured('allow',['unknown']),status(S.NOT_FOUND));
+      result.close(); session.close();
+      assert.throws(()=>result.explainTrueStructured('allow',['alice']));
+      assert.deepEqual(why.query,f('allow','bob'));
+    }
+    const session = rules.prepare({explanations:ExplanationKind.TRUE}), result = session.solve(edb);
+    assert.throws(()=>result.explainFalseStructured('allow',['bob']),status(S.UNSUPPORTED));
+    result.close(); session.close(); edb.close(); rules.close();
+  });
+  test(runtime + ': structured aggregates, comparisons, filters and local references', async t => {
+    const engine = await Engine.create({profile}); t.after(() => engine.close());
+    engine.registerDomain('evidence', [P.edb('seed',1), P.idb('copy',1), P.idbQuery('out',1)], ['a']);
+    for (const [kind, value] of [['count',2n], ['min',2n], ['max',3n], ['sum',5n]]) {
+      const rules = engine.loadInlineRuleset('evidence','agg','out(N):-'+kind+'(V,seed(V),N).');
+      const edb = rules.edb(); edb.addFacts([f('seed',2n), f('seed',3n)]);
+      const result = rules.solve(edb);
+      const a = result.explainTrueStructured('out',[value]).steps[0].premises[0];
+      assert.equal(a.kind,kind);
+      assert.equal(a.aggregateValue,value);
+      assert.deepEqual(a.atom,f('seed',{variable:a.projectedVariable}));
+      const b = result.explainFalseStructured('out',[9n]).obstacles[0];
+      assert.equal(b.kind,kind+'-mismatch');
+      assert.equal(b.observed,value);
+      assert.equal(b.expected,9n);
+      result.close(); edb.close(); rules.close();
+    }
+    const rules = engine.loadInlineRuleset('evidence','copy',
+      'copy(X):-seed(X). out(X):-copy(X), X != "a", starts_with(X,"a").');
+    const edb = rules.edb(); edb.addFacts([f('seed','alice'), f('seed','a'), f('seed','bob')]);
+    const result = rules.solve(edb);
+    const steps = result.explainTrueStructured('out',['alice']).steps;
+    const premises = steps.find(s=>s.fact.predicate==='out').premises;
+    const parent = premises.find(p=>p.kind==='positive').parentStep;
+    assert.deepEqual(steps[parent].fact,f('copy','alice'));
+    assert.equal(premises.find(p=>p.kind==='comparison-true').op,'!=');
+    const filter = premises.find(p=>p.kind==='filter-true');
+    assert.equal(filter.filterKind,'starts_with');
+    assert.equal(filter.filterValue,'alice');
+    const blocked = result.explainFalseStructured('out',['a']).obstacles;
+    assert.equal(blocked.find(o=>o.kind==='comparison-false').rhs,'a');
+    const filtered = result.explainFalseStructured('out',['bob']).obstacles;
+    const obstacle = filtered.find(o=>o.kind==='filter-false');
+    assert.equal(obstacle.filterKind,'starts_with');
+    assert.equal(obstacle.filterProgramIndex,filter.filterProgramIndex);
+    assert.equal(obstacle.filterValue,'bob');
+  });
   test(`${runtime}: cached policy reads include negation and every aggregate`, async t => {
     const engine = await Engine.create({profile}); t.after(() => engine.close());
     engine.registerDomain('reads', [P.edb('seed',1),P.edb('blocked',1),P.edb('agg',1),
@@ -536,6 +636,13 @@ for (const runtime of runtimes) {
     assert.equal(result.containsFact('base',['blue']),true);
     assert.deepEqual(result.enumeratePredicateFacts('base',1),[]);
     assert.match(result.explainTrue('base',['blue']),/status=not-derived/);
+    const proof = result.explainTrueStructured('base', ['blue']);
+    assert.equal(proof.found, false);
+    assert.equal(proof.status, 'not-derived');
+    const present = result.explainFalseStructured('base', ['blue']);
+    assert.equal(present.found, true);
+    assert.equal(present.status, 'not-applicable');
+    assert.equal(present.queryOrigin, 'policy-fact');
     assert.equal(result.containsFact('q',['blue']),true);
     engine.registerDomain('js_stack',[P.edb('e',1),P.idbQuery('q',1)]);
     const padding='%'+ 'x'.repeat(100000)+'\n';

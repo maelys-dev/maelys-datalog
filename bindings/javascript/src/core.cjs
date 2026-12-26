@@ -204,7 +204,7 @@ class EngineBase {
     if (token !== secret) throw new TypeError('Use Engine.create()');
     states.set(this, { type: 'Engine', transport, children: new Set(), closed: false });
     const version = invoke(this, 'transport version', 0).words;
-    if (version[0] !== 2 || version[1] !== 2) throw new Error('Incompatible engine transport');
+    if (version[0] !== 3 || version[1] !== 2) throw new Error('Incompatible engine transport');
     const limits = invoke(this, 'limits', 1).words;
     if (limits.length !== LIMITS.length) throw new Error('Incompatible engine introspection transport');
     states.get(this).limits = Object.freeze(Object.fromEntries(LIMITS.map((name, i) => [name, limits[i]])));
@@ -408,6 +408,13 @@ class ResultTerm {
   }
   resolve() { const s = states.get(this); return s.result.resolveTerm(this); }
 }
+function structuredExplanation(result, operation, kind, predicate, terms) {
+  const s = live(result, 'SolveResult');
+  const {text} = factCall(result, operation, 27, [s.id, kind], predicate, terms);
+  return JSON.parse(text, (_, value) =>
+    value && typeof value === 'object' && Object.hasOwn(value, 'integer') ? BigInt(value.integer) : value);
+}
+
 class SolveResult {
   constructor(token, session, id) { initialize(this, token, 'SolveResult', session, id, 4); }
   get fingerprint() { return live(this, 'SolveResult').parent.fingerprint; }
@@ -432,6 +439,12 @@ class SolveResult {
     const s = live(this, 'SolveResult'), t = states.get(term);
     if (!t || t.type !== 'ResultTerm' || t.result !== this) throw new TypeError('Term belongs to another result');
     return t.kind === 1 ? invoke(s.engine, 'resolveTerm', 18, [s.id, t.value]).text : t.value;
+  }
+  explainTrueStructured(predicate, terms) {
+    return structuredExplanation(this, 'explainTrueStructured', 1, predicate, terms);
+  }
+  explainFalseStructured(predicate, terms) {
+    return structuredExplanation(this, 'explainFalseStructured', 2, predicate, terms);
   }
   explainTrue(predicate, terms) { const s = live(this, 'SolveResult'); return factCall(this, 'explainTrue', 19, [s.id, 1], predicate, terms).text; }
   explainFalse(predicate, terms) { const s = live(this, 'SolveResult'); return factCall(this, 'explainFalse', 19, [s.id, 2], predicate, terms).text; }

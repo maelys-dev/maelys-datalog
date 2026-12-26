@@ -24,8 +24,23 @@ async function main() {
  // @ts-expect-error policy index must be numeric
  rules.programCounts('0');
  const edb=rules.edb({factCapacity:2,textCapacity:64}); edb.addFact('e',[1n]);
- const session=rules.prepare({capacities:new SessionCapacities({inputFacts:2}),requiredCapabilities:Capability.POSITIVE,explanations:ExplanationKind.TRUE});
+ const session=rules.prepare({capacities:new SessionCapacities({inputFacts:2}),requiredCapabilities:Capability.POSITIVE,explanations:ExplanationKind.TRUE|ExplanationKind.FALSE});
  const result=session.solve(edb); const rows:Value[][]=result.enumeratePredicateFacts('q',1);
+ const proof:import('@maelys-dev/datalog').TrueExplanation=result.explainTrueStructured('q',[1n]);
+ const why:import('@maelys-dev/datalog').FalseExplanation=result.explainFalseStructured('q',[2n]);
+ for (const p of proof.steps.flatMap(s=>s.premises)) {
+   if(p.kind==='sum') { const total:bigint=p.aggregateValue; void total; }
+   if(p.kind==='filter-true') { const name:string=p.filterKind; void name; }
+ }
+ for (const obstacle of why.obstacles) {
+   if(obstacle.kind==='comparison-false') { const lhs:Value=obstacle.lhs; void lhs; }
+   if(obstacle.kind==='filter-false') {
+     // @ts-expect-error the name is independent of the native catalog slot
+     const slot:number=obstacle.filterKind;
+   }
+ }
+ // @ts-expect-error obstacles only occur on negative explanations
+ proof.obstacles;
  const terms:ResultTerm[][]=result.enumerateRaw('q',1); result.resolveTerm(terms[0][0]);
  result.close();
  const prepared=rules.prepare(), input:SessionInputs=prepared.inputs({factCapacity:4,symbols:['known']});

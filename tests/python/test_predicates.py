@@ -66,8 +66,18 @@ class PredicateBuildersTest(unittest.TestCase):
             edb = rules.edb()
             edb.add_fact("observed", ["alice"])
             with rules.solve(edb) as result:
-                for predicate in ("observed", "trusted", "allow"):
+                for predicate, origin in (("observed", "edb"), ("trusted", "policy-fact"), ("allow", "idb")):
                     self.assertTrue(result.contains_fact(predicate, ["alice"]))
+                    proof = result.explain_true_structured(predicate, ["alice"])
+                    self.assertIs(proof["found"], origin == "idb")
+                    self.assertEqual(proof["status"], "complete" if origin == "idb" else "not-derived")
+                    present = result.explain_false_structured(predicate, ["alice"])
+                    self.assertIs(present["found"], True)
+                    self.assertEqual(present["status"], "not-applicable")
+                    self.assertEqual(present["queryOrigin"], origin)
+                missing = result.explain_false_structured("trusted", [42])
+                self.assertIs(missing["found"], False)
+                self.assertEqual(missing["summary"], "no-candidate-rule")
                 with self.assertRaises(MaelysDatalogError):
                     result.contains_fact("fixed", ["alice"])
             bad = rules.edb()

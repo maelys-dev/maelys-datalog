@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include <maelys/datalog_module.h>
+#include <maelys/datalog_explanations.h>
 #include <maelys/datalog_frontend.h>
 #include <maelys/datalog_backend.h>
 #include <maelys/datalog_extension.h>
@@ -105,7 +106,61 @@ static int make_context(int matched, int bad_planner, maelys_datalog_context_t *
     OK(maelys_datalog_context_seal(*out, "reverse"));
     return 0;
 }
-static int solve_check(maelys_datalog_session_t *s, int matched) {
+
+/* An explanation's rule and body IDs must resolve in this session's program. */
+static int check_filter_reference(const maelys_datalog_session_t *session,
+                                  size_t rule_id, unsigned body_index, int matched) {
+    const maelys_datalog_program_t *program;
+    maelys_datalog_ir_rule_t rule;
+    CHECK(rule_id > 0);
+    OK(maelys_datalog_session_program(session, &program));
+    OK(maelys_datalog_program_rule(program, rule_id - 1, &rule));
+    CHECK(!strcmp(rule.head.predicate, "allow"));
+    CHECK(body_index < rule.body_count);
+    const maelys_datalog_ir_literal_t *literal = &rule.body[body_index];
+    CHECK(literal->kind == MAELYS_DATALOG_IR_FILTER);
+    CHECK(!strcmp(literal->filter_name, "gate"));
+    CHECK(!strcmp(literal->filter_semantic_id, matched ? "gate.yes.v1" : "gate.no.v1"));
+    CHECK(literal->pattern_length == 1 && literal->pattern[0] == 'x');
+    return 0;
+}
+
+static int filter_explanation(const maelys_datalog_session_t *session,
+                              const maelys_datalog_prepared_explanation_t *prepared,
+                              int matched, size_t *rule_id, unsigned *filter_kind) {
+    maelys_datalog_explanation_info_t info;
+    unsigned body_index = 0;
+    OK(maelys_datalog_prepared_explanation_info(prepared, &info));
+    *filter_kind = 0;
+    if (matched) {
+        maelys_datalog_explanation_step_view_t step;
+        CHECK(info.step_count == 1);
+        OK(maelys_datalog_prepared_explanation_step(prepared, 0, &step));
+        *rule_id = step.rule_id;
+        for (size_t i = 0; i < step.premise_count; ++i) {
+            maelys_datalog_explanation_premise_view_t premise;
+            OK(maelys_datalog_prepared_explanation_premise(prepared, step.premise_begin + i, &premise));
+            if (premise.kind == MAELYS_DATALOG_EXPLANATION_PREMISE_FILTER_TRUE) {
+                CHECK(*filter_kind == 0);
+                *filter_kind = premise.filter_kind;
+                body_index = premise.body_index;
+            }
+        }
+    } else {
+        maelys_datalog_explanation_obstacle_view_t obstacle;
+        CHECK(info.diagnostic_count == 1);
+        OK(maelys_datalog_prepared_explanation_obstacle(prepared, 0, &obstacle));
+        CHECK(obstacle.obstacle_kind == MAELYS_DATALOG_WHY_FALSE_OBSTACLE_FILTER_FALSE);
+        *rule_id = obstacle.rule_id;
+        *filter_kind = obstacle.filter_kind;
+        body_index = obstacle.body_index;
+    }
+    CHECK(*filter_kind != 0);
+    return check_filter_reference(session, *rule_id, body_index, matched);
+}
+
+static int solve_check_with_filter_kind(maelys_datalog_session_t *s, int matched,
+                                        unsigned *filter_kind) {
     maelys_datalog_fact_t f = {0};
     f.predicate = "seed";
     f.arity = 1;
@@ -127,8 +182,33 @@ static int solve_check(maelys_datalog_session_t *s, int matched) {
                                                     &required));
         CHECK(strstr(text, "gate.no.v1"));
     }
+    /* The session's catalog outlives the policy. Reversing registration
+     * changes the slot of gate, but its declared name is still gate. */
+    maelys_datalog_explanation_kind_t kind =
+        matched ? MAELYS_DATALOG_EXPLAIN_TRUE : MAELYS_DATALOG_EXPLAIN_FALSE;
+    size_t bytes, alignment;
+    OK(maelys_datalog_result_explanation_storage_requirements(r, kind, &bytes, &alignment));
+    void *storage = malloc(bytes);
+    CHECK(storage && (uintptr_t)storage % alignment == 0);
+    maelys_datalog_prepared_explanation_t *prepared;
+    OK(maelys_datalog_result_prepare_explanation(r, kind, "allow", f.terms, 1,
+                                                storage, bytes, &prepared));
+    size_t rule_id;
+    OK(filter_explanation(s, prepared, matched, &rule_id, filter_kind));
+    OK(maelys_datalog_prepared_explanation_write_json_v1(prepared, text, sizeof(text), &required));
+    CHECK(strstr(text, "\"filterKind\":\"gate\""));
+    char rule_key[64];
+    int formatted = snprintf(rule_key, sizeof(rule_key), "\"ruleId\":%zu,", rule_id);
+    CHECK(formatted > 0 && (size_t)formatted < sizeof(rule_key));
+    CHECK(strstr(text, rule_key));
+    OK(maelys_datalog_prepared_explanation_release(prepared));
+    free(storage);
     OK(maelys_datalog_result_free(r));
     return 0;
+}
+static int solve_check(maelys_datalog_session_t *s, int matched) {
+    unsigned filter_kind;
+    return solve_check_with_filter_kind(s, matched, &filter_kind);
 }
 typedef struct {
     maelys_datalog_session_t *session;
@@ -368,6 +448,7 @@ static int registration_order_and_capacity(void) {
     maelys_datalog_policy_t *policies[2];
     maelys_datalog_session_t *sessions[2];
     char policy_ids[2][65], program_ids[2][65], session_ids[2][65];
+    unsigned filter_kinds[2];
     for (size_t i = 0; i < 2; ++i) {
         OK(maelys_datalog_context_create(&contexts[i]));
         maelys_datalog_filter_module_t pair[2] = {filter(1), filter(0)};
@@ -398,11 +479,12 @@ static int registration_order_and_capacity(void) {
         OK(maelys_datalog_session_program(sessions[i], &program));
         OK(maelys_datalog_program_fingerprint(program, program_ids[i]));
         OK(maelys_datalog_session_fingerprint(sessions[i], session_ids[i]));
-        CHECK(!solve_check(sessions[i], 1));
+        CHECK(!solve_check_with_filter_kind(sessions[i], 1, &filter_kinds[i]));
     }
     CHECK(!strcmp(policy_ids[0], policy_ids[1]));
     CHECK(!strcmp(program_ids[0], program_ids[1]));
     CHECK(!strcmp(session_ids[0], session_ids[1]));
+    CHECK(filter_kinds[0] != filter_kinds[1]);
     for (size_t i = 0; i < 2; ++i) {
         OK(maelys_datalog_session_free(sessions[i]));
         OK(maelys_datalog_policy_free(policies[i]));

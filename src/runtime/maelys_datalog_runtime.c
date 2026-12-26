@@ -1132,11 +1132,15 @@ static void clear_explanation_cache(maelys_datalog_session_t *s) {
         s->explanation_cache = NULL;
     }
 }
-static maelys_datalog_status_t cached_explain_text(maelys_datalog_result_t *result,
+static maelys_datalog_status_t cached_explain(maelys_datalog_result_t *result,
     maelys_datalog_explanation_kind_t kind, const char *predicate,
     const maelys_datalog_value_t *terms, size_t arity,
-    char *text, size_t capacity, size_t *required, maelys_datalog_diagnostic_t *diag) {
+    char *text, size_t capacity, size_t *required, maelys_datalog_diagnostic_t *diag, int json) {
     maelys_datalog_session_t *s = result->owner;
+    maelys_datalog_internal_fact_t query = {0};
+    maelys_datalog_status_t rc = query_predicate(result, predicate, arity, &query.predicate_id);
+    if (rc) return explanation_rejection(diag, rc, predicate, arity,
+        "unknown or non-query predicate", "query a declared query predicate with its declared arity");
     if (!(s->explanation_kinds & (unsigned)kind))
         return explanation_rejection(diag, MAELYS_DATALOG_STATUS_UNSUPPORTED, predicate, arity,
             "explanation kind not reserved at prepare", "reserve this explanation kind when preparing the session");
@@ -1147,9 +1151,6 @@ static maelys_datalog_status_t cached_explain_text(maelys_datalog_result_t *resu
                   explanation_overlap(text, capacity, s->explanation_storage, s->explanation_bytes) ||
                   explanation_overlap(required, sizeof(*required), text, capacity))))
         return MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
-    maelys_datalog_internal_fact_t query = {0};
-    maelys_datalog_status_t rc = query_predicate(result, predicate, arity, &query.predicate_id);
-    if (rc) return rc;
     query.arity = (uint8_t)arity;
     int found = 0;
     rc = maelys_datalog_resolve_public_fact_terms(&s->inputs->symbols,
@@ -1166,9 +1167,25 @@ static maelys_datalog_status_t cached_explain_text(maelys_datalog_result_t *resu
         s->explanation_query = query;
         s->explanation_generation = s->result_generation;
     }
+    if (json) return maelys_datalog_prepared_explanation_write_json_v1(
+        s->explanation_cache, text, capacity, required);
     *required = s->explanation_cache->text_size;
     return text ? maelys_datalog_prepared_explanation_write_text(s->explanation_cache, text, capacity)
                 : MAELYS_DATALOG_STATUS_OK;
+}
+maelys_datalog_status_t maelys_datalog_result_explain_cached_json_v1_diagnosed(
+    const maelys_datalog_result_t *result, maelys_datalog_explanation_kind_t kind,
+    const char *predicate, const maelys_datalog_value_t *terms, size_t arity,
+    char *text, size_t capacity, size_t *required, maelys_datalog_diagnostic_t *diag) {
+    maelys_datalog_status_t rc = maelys_datalog_diagnostic_clear(diag);
+    if (rc) return rc;
+    if (!required || (!text && capacity) ||
+        (kind != MAELYS_DATALOG_EXPLAIN_TRUE && kind != MAELYS_DATALOG_EXPLAIN_FALSE))
+        rc = MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
+    else rc = explanation_available(result, kind);
+    if (!rc) rc = cached_explain((maelys_datalog_result_t *)result, kind,
+        predicate, terms, arity, text, capacity, required, diag, 1);
+    return explanation_rejection(diag, rc, predicate, arity, NULL, NULL);
 }
 static maelys_datalog_status_t result_explain_text(const maelys_datalog_result_t *result,
     const char *predicate, const maelys_datalog_value_t *terms, size_t arity,
@@ -1182,8 +1199,8 @@ static maelys_datalog_status_t result_explain_text(const maelys_datalog_result_t
     rc = explanation_available(result, kind);
     if (rc) return rc;
     if (result->owner->explanation_kinds)
-        return cached_explain_text((maelys_datalog_result_t *)result, kind,
-                                  predicate, terms, arity, text, capacity, required, diag);
+        return cached_explain((maelys_datalog_result_t *)result, kind,
+                                  predicate, terms, arity, text, capacity, required, diag, 0);
     size_t bytes, alignment;
     rc = maelys_datalog_result_explanation_storage_requirements(result, kind, &bytes, &alignment);
     if (rc) return rc;
@@ -1282,6 +1299,8 @@ static maelys_datalog_status_t structured_valid(const maelys_datalog_prepared_ex
         return MAELYS_DATALOG_STATUS_INVALID_ARGUMENT;
     return MAELYS_DATALOG_STATUS_OK;
 }
+#include "src/runtime/maelys_datalog_explanation_json.inc"
+
 static const void *structured_payload(const maelys_datalog_prepared_explanation_t *p) {
     return (const unsigned char *)p + EXPLANATION_HEADER_BYTES;
 }
