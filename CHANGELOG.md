@@ -31,6 +31,66 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   keeping the profile's per-relation ceiling. Add runnable examples for C,
   JavaScript and Python.
 
+### Python performance review
+
+#### Accepted hosted report
+
+[Run 51966439269, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/51966439269/attempts/1)
+measures `main` at `a492b718c765fba5819b6275658b972795a3d834` after #242
+on Linux x86-64 with an AMD EPYC 7763. It compares v0.28.1
+(`d4b4b7a9ad8935e91b04a5f991e317374fd6e323`) and the v0.11.1 anchor
+(`0f247a7c81ec4a297f35ccee2bf007344f72ac7e`).
+
+- Artifact: `python-performance-a492b718c765fba5819b6275658b972795a3d834`.
+- `report.json` SHA-256:
+  `30660549cf2bd92447ae8c65f65a2377998528ec925907eb9b3482bcdb22434a`.
+
+The schema-4 report is release-eligible and retains `review_required`. The
+three-request positive control was detected in both rounds for all 32 warm
+case and build combinations. After screening against identical-binary
+controls, 59 rows require review (28 against v0.28.1, 31 against v0.11.1).
+For complete requests, 5 of 64 rows against v0.28.1 and 4 of 64 against
+v0.11.1 exceed both the A/A floor and the matched null envelope in at
+least one round. The only complete-request statistic that exceeds both
+in both rounds is the SMALL-default p95 for seven symbolic facts with a
+prepared session, against each reference.
+
+| Reference | Round 1 | Round 2 | A/A floor | Null envelope |
+| --- | --- | --- | --- | --- |
+| v0.28.1 | +2.70% (+2.91 µs) | +2.57% (+2.80 µs) | 1.87% | 1.57% |
+| v0.11.1 | +3.49% (+3.74 µs) | +5.33% (+5.65 µs) | 1.95% | 3.20% |
+
+Several Release `solve` phase timings exceed both thresholds in both
+rounds. No Release complete-request timing does so in both rounds.
+The workload measures input, solve, query and close. It does not request
+structured explanations.
+
+On 2026-12-26, David Bromberg accepted the observed differences in this
+named report, including the repeated p95 slowdowns against both
+references. The decision preserves the report's original classification.
+
+#### Complementary EPYC 7763 replay
+
+[Run 51978859035, attempt 3](https://github.com/maelys-dev/maelys-datalog/actions/runs/51978859035/attempts/3)
+compares v0.28.1, the parent of the #242 squash
+(`f737a01544e48ac143dd602a731d677ad9dd61e6`), and the #242 squash
+(`a492b718c765fba5819b6275658b972795a3d834`) on one Linux x86-64
+AMD EPYC 7763 runner. It uses the same SMALL-default prepared case with
+seven symbolic facts, two A/A pairs per binary in each block, independent
+identical-binary samples, opposite orders for the two rounds, and 501
+timed requests per round.
+
+- Artifact: `python-242-p95-51978859035-3`.
+- `replay.json` SHA-256:
+  `587f9622e4bb39211840cf122bd3d480361a36546287003d74c9588d5c4acf55`.
+
+Across the four rounds, the #242 squash's complete-request p95 changes
+range from −1.97% to +0.62% against v0.28.1 and −2.24% to +0.77%
+against its parent. No p95 slowdown crosses the A/A floor and matched
+null envelope. Some identical-binary controls vary substantially. The
+targeted replay does not reproduce a stable p95 slowdown. It supplements
+the accepted hosted report, whose observation and classification stand.
+
 ## 0.28.1 — 2026-12-17
 
 ### Fixed
