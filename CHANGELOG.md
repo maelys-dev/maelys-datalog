@@ -7,6 +7,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 0.29.0 — 2026-12-26
+
 ### Added
 
 - JavaScript `SolveResult.explainTrueStructured` and `explainFalseStructured`
@@ -32,6 +34,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
   JavaScript and Python.
 
 ### Python performance review
+
+David Bromberg confirmed runs 51966439269 and 51982865962 as the Python
+performance basis for this release. Their original decisions and
+`review_required` classifications are recorded below. Run 52008213076
+and the targeted EPYC 7763 replay provide complementary observations.
 
 #### Accepted hosted report
 
@@ -128,6 +135,39 @@ contexts.
 On 2026-12-26, David Bromberg accepted the observed differences in
 run 51982865962, including the four repeated Release exceedances above.
 The decision preserves the report's original classification.
+
+#### Complementary hosted observation on AMD EPYC 9V74
+
+[Run 52008213076, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/52008213076/attempts/1)
+measures `main` at `37a3466fef1563fefa2260e931e6d64bbcb15c3b` on Linux
+x86-64 with an AMD EPYC 9V74. Only `CHANGELOG.md` changed since the two
+accepted runs. The workload, output hashes and reference commits match
+those runs. The three runs used different processor models.
+
+- Artifact `python-performance-37a3466fef1563fefa2260e931e6d64bbcb15c3b`.
+- `report.json` SHA-256
+  `7c23745455bc387278e57fc7c8a5e39516d358d66a64ac017c798e6939fd04e3`.
+
+The schema-4 report is release-eligible and retains `review_required`.
+The positive control was detected in both rounds for all 32 warm case
+and build combinations. There are 88 rows requiring review, 47 against
+v0.28.1 and 41 against v0.11.1. Against v0.28.1, 15 of 64 complete-request
+rows exceed both the A/A floor and the matched null envelope in at
+least one round. Two do so in both rounds, both at 93 integer facts in
+SMALL-default. No complete-request row triggers review against v0.11.1.
+
+| SMALL-default case | Complete-request statistic | Round 1 | Round 2 | A/A floor | Null envelope |
+| --- | --- | --- | --- | --- | --- |
+| 93 integers, prepared | median | +3.18% | +1.62% | 1.30% | 1.54% |
+| 93 integers, solve | median | +2.68% | +2.12% | 1.65% | 1.24% |
+
+The SMALL-default complete-request p95 for seven symbolic facts in a
+prepared session was +1.10% and +2.69% against v0.28.1, within the 3.26%
+null envelope. This agrees with the lack of a repeated exceedance in
+the targeted EPYC 7763 replay. The four repeated Release exceedances at
+93 symbolic facts in the accepted Intel report did not recur. These
+observations preserve the findings and classifications of both accepted
+reports.
 
 ## 0.28.1 — 2026-12-17
 
