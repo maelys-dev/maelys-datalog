@@ -91,6 +91,44 @@ null envelope. Some identical-binary controls vary substantially. The
 targeted replay does not reproduce a stable p95 slowdown. It supplements
 the accepted hosted report, whose observation and classification stand.
 
+#### Accepted hosted report on Intel Xeon 6975P-C
+
+[Run 51982865962, attempt 1](https://github.com/maelys-dev/maelys-datalog/actions/runs/51982865962/attempts/1)
+measures `main` at `e9d73766ea328bf971e02d49299da8a4c233c60a` on Linux
+x86-64 with an Intel Xeon 6975P-C. It uses the same workload and references
+as run 51966439269, v0.28.1 and the v0.11.1 anchor. Only `CHANGELOG.md`
+changed between the measured commits, and the Release native libraries
+have identical SHA-256 hashes across the two runs.
+
+- Artifact `python-performance-e9d73766ea328bf971e02d49299da8a4c233c60a`.
+- `report.json` SHA-256
+  `13ab315e60e771adeb3ad5979978429721cc73f352d8a9eb6d2e6e0a169a84a8`.
+
+The schema-4 report is release-eligible and retains `review_required`.
+The positive control was detected in both rounds for all 32 warm case
+and build combinations. There are 90 rows requiring review, 53 against
+v0.28.1 and 37 against v0.11.1. Against v0.28.1, 13 of 64 complete-request
+rows exceed both thresholds in at least one round. The four rows that
+do so in both rounds all measure 93 symbolic facts in a prepared session.
+
+| Profile | Statistic | Round 1 | Round 2 |
+| --- | --- | --- | --- |
+| SMALL-Release | median | +1.29% (+5.15 µs) | +4.50% (+17.95 µs) |
+| SMALL-Release | p95 | +1.59% (+6.58 µs) | +4.24% (+17.56 µs) |
+| LARGE-Release | median | +2.65% (+10.55 µs) | +1.72% (+6.84 µs) |
+| LARGE-Release | p95 | +2.06% (+8.52 µs) | +1.86% (+7.66 µs) |
+
+No complete-request row triggers review against v0.11.1. The SMALL-default
+p95 at seven symbolic facts in a prepared session stays within the
+controls, at −0.41% and −1.35% against v0.28.1. The two hosted runs used
+different processors, so the new measurements leave the earlier
+observation and the complementary EPYC 7763 replay in their original
+contexts.
+
+On 2026-12-26, David Bromberg accepted the observed differences in
+run 51982865962, including the four repeated Release exceedances above.
+The decision preserves the report's original classification.
+
 ## 0.28.1 — 2026-12-17
 
 ### Fixed
