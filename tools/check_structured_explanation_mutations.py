@@ -70,13 +70,14 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     flags = [
-        "-O1", "-g", "-UNDEBUG", "-fsanitize=address,undefined",
+        "-D_POSIX_C_SOURCE=200809L", "-O1", "-g", "-UNDEBUG", "-fsanitize=address,undefined",
         "-fno-sanitize-recover=all", "-fno-omit-frame-pointer",
     ]
     build = out / "build"
     checked_run([
         "cmake", "-S", ROOT, "-B", build, "-DBUILD_TESTING=ON",
         "-DCMAKE_C_COMPILER=clang", "-DCMAKE_BUILD_TYPE=Debug",
+        "-DCMAKE_C_EXTENSIONS=OFF",
         f"-DCMAKE_C_FLAGS={' '.join(flags)}",
         "-DMAELYS_DATALOG_PROFILE_LARGE=" + ("ON" if args.profile == "LARGE" else "OFF"),
     ], out / "configure.log")
