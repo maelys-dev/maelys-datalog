@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { test } from 'node:test';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,11 +14,26 @@ const packageRoot = resolve(process.env.MAELYS_JS_PACKAGE || 'build/javascript-p
 const profile = process.env.MAELYS_PROFILE || 'small';
 const runtimes = (process.env.MAELYS_JS_RUNTIMES || 'node,wasm').split(',');
 const f = (predicate, ...terms) => ({ predicate, terms });
+const runNode = promisify(execFile);
 const documents = new Map();
 for (const runtime of runtimes) {
-  const api = await import(pathToFileURL(resolve(packageRoot, `src/${runtime}.mjs`)));
+  const moduleUrl = pathToFileURL(resolve(packageRoot, `src/${runtime}.mjs`)).href;
+  const api = await import(moduleUrl);
   const { Engine, Predicate: P, Status: S, MaelysDatalogError, Capability, ExplanationKind } = api;
-  test(`${runtime}: session sizing example`, () => sessionSizing(api, { profile }));
+  test(`${runtime}: session sizing example`, async () => {
+    if (runtime === 'wasm') {
+      await sessionSizing(api, { profile });
+      return;
+    }
+    // The native registry lives for the whole process. Give the standalone
+    // example its own registry, as when running it outside the contract suite.
+    const exampleUrl = new URL('./session-sizing-example.mjs', import.meta.url).href;
+    await runNode(process.execPath, ['--input-type=module', '--eval', `
+      const [, example, binding, profile] = process.argv;
+      const { sessionSizing } = await import(example);
+      await sessionSizing(await import(binding), { profile });
+    `, exampleUrl, moduleUrl, profile]);
+  });
   const status = expected => error => error instanceof MaelysDatalogError && error.status === expected;
   test(runtime + ': structured explanations are independent typed snapshots', async t => {
     const { rules, edb } = await basic(t);
