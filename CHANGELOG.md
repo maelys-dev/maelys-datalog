@@ -7,7 +7,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-## 0.29.0 — 2026-12-26
+## 0.29.0 — 2026-12-27
 
 ### Added
 
